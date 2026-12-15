@@ -40,7 +40,7 @@ Default pricing and context-window metadata are checked in under `packages/core/
 Refresh them from `models.dev/api.json` with:
 
 ```bash
-pnpm run sync:pricing
+npm run sync:pricing
 ```
 
 `models.dev` is the primary source of truth for default rates and context windows across a curated first-party provider set.

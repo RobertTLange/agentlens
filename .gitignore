@@ -1,5 +1,4 @@
 node_modules/
-.pnpm-store/
 **/node_modules/
 **/dist/
 **/dist-types/
@@ -9,5 +8,3 @@ coverage/
 .playwright-cli/
 .DS_Store
 *.tsbuildinfo
-.bundle-manifest.json
-.bundle-node_modules/

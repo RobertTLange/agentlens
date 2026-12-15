@@ -105,7 +105,7 @@ export function buildAnalysisDashboardModel(analysis: AnalysisResponse): Analysi
         value: analysis.summary.traceCount > 0
           ? formatPercent(percent(analysis.summary.supportedTraceCount, analysis.summary.traceCount), 0)
           : "—",
-        detail: "Sessions with Codex or Claude skill detectors",
+        detail: "Sessions with Codex, Claude, or Sakana skill detectors",
         tone: "sessions",
       },
       {

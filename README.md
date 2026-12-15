@@ -39,11 +39,9 @@ agentlens --browser
 
 ### From source
 
-Use Node.js 24+ and pnpm 11.21.0 (pinned in `package.json`).
-
 ```bash
-pnpm install
-pnpm run build
+npm install
+npm run build
 node apps/cli/dist/main.js --browser
 ```
 
