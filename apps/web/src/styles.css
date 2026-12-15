@@ -4594,16 +4594,16 @@ button, input, select, textarea { font-family: inherit; }
 @media (min-width: 961px) {
   .sidebar-collapsed { padding-left: 72px; }
   .sidebar-collapsed .hero-actions { width: 56px; padding-inline: 10px; }
-  .sidebar-collapsed .hero-actions:not(:hover):not(:focus-within) .nav-brand-title,
-  .sidebar-collapsed .hero-actions:not(:hover):not(:focus-within) .nav-label {
+  .sidebar-collapsed .hero-actions:not(:hover):not(:has(:focus-visible)) .nav-brand-title,
+  .sidebar-collapsed .hero-actions:not(:hover):not(:has(:focus-visible)) .nav-label {
     opacity: 0;
     pointer-events: none;
   }
-  .sidebar-collapsed .hero-actions:is(:hover, :focus-within) {
+  .sidebar-collapsed .hero-actions:is(:hover, :has(:focus-visible)) {
     width: 204px;
     box-shadow: 8px 0 32px rgba(15, 23, 42, 0.14);
   }
-  :root[data-theme="dark"] .sidebar-collapsed .hero-actions:is(:hover, :focus-within) {
+  :root[data-theme="dark"] .sidebar-collapsed .hero-actions:is(:hover, :has(:focus-visible)) {
     box-shadow: 8px 0 36px rgba(0, 0, 0, 0.55);
   }
   .nav-brand-title,

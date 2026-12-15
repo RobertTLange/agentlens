@@ -2333,7 +2333,10 @@ export function App(): JSX.Element {
                   title={view.label}
                   aria-selected={activeView === view.id}
                   className={`hero-view-button ${activeView === view.id ? "active" : ""}`}
-                  onClick={() => setActiveView(view.id)}
+                  onClick={(event) => {
+                    setActiveView(view.id);
+                    if (event.detail > 0) event.currentTarget.blur();
+                  }}
                 >
                   <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={view.icon} /></svg>
                   <span className="nav-label">{view.label}</span>
@@ -2348,7 +2351,10 @@ export function App(): JSX.Element {
                 title={sidebarCollapsed ? "Pin sidebar open" : "Collapse sidebar to rail"}
                 aria-expanded={!sidebarCollapsed}
                 aria-controls="workspace-sidebar"
-                onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+                onClick={(event) => {
+                  setSidebarCollapsed((collapsed) => !collapsed);
+                  if (event.detail > 0) event.currentTarget.blur();
+                }}
               >
                 <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d={sidebarCollapsed ? "M4 5v14M9 12h11m-4-4 4 4-4 4" : "M4 5v14M20 12H9m4-4-4 4 4 4"} />
