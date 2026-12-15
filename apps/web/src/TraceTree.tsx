@@ -258,25 +258,38 @@ export function TraceTree({
           setLimit(ROW_STEP);
           if (scrollRef.current) scrollRef.current.scrollTop = 0;
         }} />
-        {sessionSummary && (() => {
-          const totals = sessionSummary.tokenTotals;
-          const costLabel = formatUsdCompact(sessionSummary.costEstimateUsd);
+        {(() => {
+          const totals = sessionSummary?.tokenTotals;
+          const costLabel = sessionSummary ? formatUsdCompact(sessionSummary.costEstimateUsd) : "";
           const totalInput = totals ? totals.inputTokens + totals.cachedReadTokens + totals.cachedCreateTokens : 0;
           const cachedPct = totals && totalInput > 0 && totals.cachedReadTokens > 0
             ? Math.min(100, Math.round((totals.cachedReadTokens / totalInput) * 100))
             : null;
-          const ctxPct = typeof sessionSummary.contextWindowPct === "number" && Number.isFinite(sessionSummary.contextWindowPct)
+          const ctxPct = typeof sessionSummary?.contextWindowPct === "number" && Number.isFinite(sessionSummary.contextWindowPct)
             ? Math.max(0, Math.min(100, sessionSummary.contextWindowPct))
             : null;
           const ctxTone = ctxPct != null ? (ctxPct >= 90 ? "ctx-high" : ctxPct >= 75 ? "ctx-warn" : "") : "";
-          const hasAny = Boolean(costLabel || (totals && totals.totalTokens > 0) || ctxPct != null || sessionSummary.compactionCount > 0);
-          if (!hasAny) return null;
+          const hasAny = Boolean(sessionSummary && (costLabel || (totals && totals.totalTokens > 0) || ctxPct != null || sessionSummary.compactionCount > 0));
+          if (!hasAny) {
+            return (
+              <div
+                className="trace-tree-vitals trace-tree-vitals-empty mono"
+                title="Recorded usage per model call. Event grouping follows usage checkpoints and is inferred. Loaded events only."
+              >
+                <span>Recorded model usage · loaded events</span>
+              </div>
+            );
+          }
           return (
-            <div className="trace-tree-vitals mono" aria-label="Selected session vitals">
-              {costLabel && <span className="trace-tree-vital-cost" title={`Estimated session cost: ${formatUsd(sessionSummary.costEstimateUsd)}`}>{costLabel}</span>}
+            <div
+              className="trace-tree-vitals mono"
+              aria-label="Selected session vitals"
+              title="Recorded usage per model call. Event grouping follows usage checkpoints and is inferred. Loaded events only."
+            >
+              {costLabel && <span className="trace-tree-vital-cost" title={`Estimated session cost: ${formatUsd(sessionSummary!.costEstimateUsd)}`}>{costLabel}</span>}
               {totals && totals.totalTokens > 0 && <span title={`${totals.totalTokens.toLocaleString()} total session tokens`}>{`${formatCompactNumber(totals.totalTokens)} tok`}</span>}
               {cachedPct != null && <span title={`${totals!.cachedReadTokens.toLocaleString()} cached input tokens`}>{`${cachedPct}% cache`}</span>}
-              {sessionSummary.compactionCount > 0 && <span title="Context compactions">{`${sessionSummary.compactionCount} compact`}</span>}
+              {sessionSummary!.compactionCount > 0 && <span title="Context compactions">{`${sessionSummary!.compactionCount} compact`}</span>}
               {ctxPct != null && (
                 <span className={`trace-tree-vital-ctx ${ctxTone}`} title={`Context window occupancy: ${ctxPct.toFixed(1)}%`}>
                   <span>{`${Math.round(ctxPct)}% ctx`}</span>
@@ -286,7 +299,6 @@ export function TraceTree({
             </div>
           );
         })()}
-        <p title="Recorded usage per model call. Event grouping follows usage checkpoints and is inferred. Loaded events only.">Recorded model usage · inferred grouping · loaded events</p>
       </div>
       <div className="trace-tree-scroll" ref={scrollRef}>
         <ul className="trace-tree-list">

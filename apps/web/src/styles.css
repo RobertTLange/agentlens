@@ -5062,3 +5062,95 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 :root[data-theme="dark"] :is(.rag-select, .analysis-select, .activity-panel .activity-head-select) {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a1a1aa' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
 }
+
+/* Align all three Inspector column headers (title, search input, sub-bar, divider) on identical Y tracks. */
+.sessions-workspace > .panel > .panel-head {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.sessions-workspace :is(.session-head-top, .trace-tree-head-top, .toc-head-top) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  height: 30px;
+}
+
+.sessions-workspace > .panel > .panel-head .search {
+  width: 100%;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  font-size: 0.76rem;
+  line-height: 1.2;
+}
+
+.sessions-workspace .session-filter-pills {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-height: 28px;
+  height: 28px;
+  align-items: center;
+}
+
+.sessions-workspace .session-filter-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.sessions-workspace .session-filter-pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.sessions-workspace .trace-tree-vitals {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 9px;
+  white-space: nowrap;
+}
+
+.sessions-workspace .trace-tree-vitals::-webkit-scrollbar {
+  display: none;
+}
+
+.sessions-workspace .trace-tree-vitals-empty {
+  color: var(--subtle-ink);
+  font-size: 0.62rem;
+}
+
+.sessions-workspace .toc-details-button {
+  height: 30px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sessions-workspace .toc-controls {
+  flex-wrap: nowrap;
+  min-height: 28px;
+  height: 28px;
+  gap: 6px 10px;
+  align-items: center;
+}
+
+.sessions-workspace .toc-controls .event-kind-filter-trigger {
+  height: 26px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sessions-workspace .trace-tree-scroll,
+.sessions-workspace .toc-scroll {
+  padding: 8px 10px;
+}

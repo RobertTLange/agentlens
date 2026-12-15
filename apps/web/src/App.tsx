@@ -2581,6 +2581,13 @@ export function App(): JSX.Element {
                 </button>
               </div>
             </div>
+            <input
+              className="search"
+              aria-label="Filter timeline events"
+              placeholder="Filter by kind/text"
+              value={tocQuery}
+              onChange={(event) => setTocQuery(event.target.value)}
+            />
             <div className="toc-controls detail-controls">
               {!inspectorStep && eventKindFilterControl}
               <label className="mono checkbox">
@@ -2598,13 +2605,6 @@ export function App(): JSX.Element {
                 </button>
               )}
             </div>
-            <input
-              className="search"
-              aria-label="Filter timeline events"
-              placeholder="Filter by kind/text"
-              value={tocQuery}
-              onChange={(event) => setTocQuery(event.target.value)}
-            />
           </div>
           <div
             className="toc-scroll"
