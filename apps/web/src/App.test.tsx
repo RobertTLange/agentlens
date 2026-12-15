@@ -1577,7 +1577,6 @@ describe("App sessions list live motion", () => {
   it("collapses and expands the sidebar while preserving accessible navigation", async () => {
     const view = render(<App />);
     await waitFor(() => expect(document.querySelectorAll(".trace-row").length).toBe(3));
-    fireEvent.click(view.getByRole("button", { name: "Collapse sidebar" }));
     expect(document.querySelector(".shell")?.classList.contains("sidebar-collapsed")).toBe(true);
     expect(view.getByRole("button", { name: "Expand sidebar" }).getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(view.getByRole("tab", { name: "Analysis" }));
@@ -1585,6 +1584,9 @@ describe("App sessions list live motion", () => {
     fireEvent.click(view.getByRole("button", { name: "Expand sidebar" }));
     expect(document.querySelector(".shell")?.classList.contains("sidebar-collapsed")).toBe(false);
     expect(view.getByRole("button", { name: "Collapse sidebar" }).getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(view.getByRole("button", { name: "Collapse sidebar" }));
+    expect(document.querySelector(".shell")?.classList.contains("sidebar-collapsed")).toBe(true);
+    expect(view.getByRole("button", { name: "Expand sidebar" }).getAttribute("aria-expanded")).toBe("false");
   });
 
   it("renders workspace navigation, view title, and sessions metric label", async () => {

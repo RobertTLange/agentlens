@@ -425,7 +425,7 @@ export function App(): JSX.Element {
   const [isFlashStatusFading, setIsFlashStatusFading] = useState(false);
   const [lastLiveUpdateMs, setLastLiveUpdateMs] = useState<number | null>(null);
   const [activeView, setActiveView] = useState<"inspector" | "activity" | "summaries" | "analysis">("inspector");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try {
       const saved = localStorage.getItem("agentlens-theme");
@@ -2283,7 +2283,9 @@ export function App(): JSX.Element {
       <header className="hero">
         <div className="hero-main">
           <div className="hero-title-line">
-            <h1>{PRIMARY_VIEWS.find((view) => view.id === activeView)?.label}</h1>
+            <h1 title={PRIMARY_VIEWS.find((view) => view.id === activeView)?.description}>
+              {PRIMARY_VIEWS.find((view) => view.id === activeView)?.label}
+            </h1>
             <div className={heroStatusClassName} title={headerStatus}>
               {headerStatus}
             </div>
@@ -2293,15 +2295,8 @@ export function App(): JSX.Element {
               {deepLinkWarning}
             </div>
           )}
-          <p>{PRIMARY_VIEWS.find((view) => view.id === activeView)?.description}</p>
         </div>
         <div className="hero-right">
-          <button type="button" className="theme-toggle" aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`} onClick={() => setTheme(current => current === "light" ? "dark" : "light")}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-              {theme === "light" ? <path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z" /> : <><circle cx="12" cy="12" r="4" /><path d="M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5 19 19 M5 19l1.5-1.5 M17.5 6.5 19 5" /></>}
-            </svg>
-            <span>{theme === "light" ? "Dark mode" : "Light mode"}</span>
-          </button>
           <div className="hero-metrics">
             <span>{`sessions ${overview?.sessionCount ?? overview?.traceCount ?? 0}`}</span>
             <span>{`events ${overview?.eventCount ?? 0}`}</span>
@@ -2309,28 +2304,25 @@ export function App(): JSX.Element {
             <span>{`tool io ${(overview?.toolUseCount ?? 0) + (overview?.toolResultCount ?? 0)}`}</span>
             {startupSummary ? <span>{startupSummary}</span> : null}
           </div>
+          <button
+            type="button"
+            className="theme-toggle"
+            aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
+            title={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
+            onClick={() => setTheme(current => current === "light" ? "dark" : "light")}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+              {theme === "light" ? <path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z" /> : <><circle cx="12" cy="12" r="4" /><path d="M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5 19 19 M5 19l1.5-1.5 M17.5 6.5 19 5" /></>}
+            </svg>
+            <span>{theme === "light" ? "Dark" : "Light"}</span>
+          </button>
           <nav id="workspace-sidebar" className="hero-actions" aria-label="Primary navigation">
             <div className="workspace-brand">
               <span className="workspace-logo" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="6" /><path d="m15 15 5 5 M7 10h6 M10 7v6" /></svg>
               </span>
-              <div><strong>AgentLens</strong><span>YOUR AGENT WORKSPACE</span></div>
+              <strong className="nav-brand-title">AgentLens</strong>
             </div>
-            <button
-              type="button"
-              className="sidebar-toggle"
-              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-              aria-expanded={!sidebarCollapsed}
-              aria-controls="workspace-sidebar"
-              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-            >
-              <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d={sidebarCollapsed ? "m9 6 6 6-6 6" : "m15 6-6 6 6 6"} />
-              </svg>
-              <span>Collapse sidebar</span>
-            </button>
-            <div className="nav-caption">WORKSPACE</div>
             <div className="hero-view-toggle" role="tablist" aria-label="Primary view selector">
               {PRIMARY_VIEWS.map((view) => (
                 <button
@@ -2343,21 +2335,36 @@ export function App(): JSX.Element {
                   className={`hero-view-button ${activeView === view.id ? "active" : ""}`}
                   onClick={() => setActiveView(view.id)}
                 >
-                  <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={view.icon} /></svg>
+                  <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={view.icon} /></svg>
                   <span className="nav-label">{view.label}</span>
                 </button>
               ))}
             </div>
-            <div className="workspace-note"><span className="workspace-note-dot" />Local workspace<span>Session logs and workflow insights.</span></div>
-            <a className="hero-github-tag mono" href="https://github.com/RobertTLange/agentlens" title="AgentLens on GitHub">
-              <svg className="hero-github-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                <path
-                  fill="currentColor"
-                  d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49C4 14.09 3.48 13.22 3.32 12.77c-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.7 7.7 0 0 1 8 4.84c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
-                />
-              </svg>
-              <span>agentlens</span>
-            </a>
+            <div className="sidebar-footer">
+              <button
+                type="button"
+                className="sidebar-toggle"
+                aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+                title={sidebarCollapsed ? "Pin sidebar open" : "Collapse sidebar to rail"}
+                aria-expanded={!sidebarCollapsed}
+                aria-controls="workspace-sidebar"
+                onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+              >
+                <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d={sidebarCollapsed ? "M4 5v14M9 12h11m-4-4 4 4-4 4" : "M4 5v14M20 12H9m4-4-4 4 4 4"} />
+                </svg>
+                <span className="nav-label">{sidebarCollapsed ? "Pin sidebar" : "Collapse"}</span>
+              </button>
+              <a className="hero-github-tag mono" href="https://github.com/RobertTLange/agentlens" title="AgentLens on GitHub">
+                <svg className="hero-github-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                  <path
+                    fill="currentColor"
+                    d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49C4 14.09 3.48 13.22 3.32 12.77c-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.7 7.7 0 0 1 8 4.84c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
+                  />
+                </svg>
+                <span className="nav-label">agentlens</span>
+              </a>
+            </div>
           </nav>
         </div>
       </header>

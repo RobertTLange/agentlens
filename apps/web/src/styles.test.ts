@@ -75,11 +75,11 @@ describe("responsive inspector layout styles", () => {
       const shell = window.document.querySelector("main")!;
       const brand = window.document.querySelector(".workspace-brand")!;
       expect(window.getComputedStyle(nav).position).toBe(width === 1440 ? "fixed" : "static");
-      expect(window.getComputedStyle(shell).paddingLeft).toBe(width === 1440 ? "236px" : "12px");
+      expect(window.getComputedStyle(shell).paddingLeft).toBe(width === 1440 ? "220px" : "12px");
       expect(window.getComputedStyle(brand).display).toBe(width === 1440 ? "flex" : "none");
       shell.classList.add("sidebar-collapsed");
-      expect(window.getComputedStyle(shell).paddingLeft).toBe(width === 1440 ? "96px" : "12px");
-      if (width === 1440) expect(window.getComputedStyle(nav).width).toBe("72px");
+      expect(window.getComputedStyle(shell).paddingLeft).toBe(width === 1440 ? "72px" : "12px");
+      if (width === 1440) expect(window.getComputedStyle(nav).width).toBe("56px");
     }
   });
 
