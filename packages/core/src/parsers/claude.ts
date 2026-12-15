@@ -1,6 +1,6 @@
 import type { ParseOutput, TraceParser } from "./types.js";
 import type { DiscoveredTraceFile } from "../discovery.js";
-import { asArray, asRecord, asString, compactText, normalizePreview } from "../utils.js";
+import { asArray, asRecord, asString, compactText, normalizePreview, parseEpochMs } from "../utils.js";
 import { eventKindFromRole, extractTextBlocks, guessTimestamp, makeEvent, parseJsonLines } from "./common.js";
 
 function normalizeToolType(rawName: string): string {
@@ -69,7 +69,8 @@ export class ClaudeParser implements TraceParser {
 
       const value = row.value;
       const rawType = asString(value.type).toLowerCase();
-      const timestampMs = guessTimestamp(value);
+      const timestampMs =
+        rawType === "cost-state" ? parseEpochMs(value.timestamp ?? value.ts) : guessTimestamp(value);
       const rowSessionId = asString(value.session_id || value.sessionId);
       sessionId ||= rowSessionId;
       const parentEventId = asString(value.parentUuid || value.parent_uuid || value.parent_event_id);
@@ -118,23 +119,51 @@ export class ClaudeParser implements TraceParser {
 
         if (content.length === 0) {
           const textBlocks = extractTextBlocks(message.content);
+          let fallbackPreview = "";
+          if (rawType === "system") {
+            const directContent = compactText(value.content);
+            if (directContent) {
+              fallbackPreview = directContent;
+            } else if (subtype) {
+              const prettySubtype = subtype
+                .replace(/[_-]+/g, " ")
+                .replace(/^\w/, (ch) => ch.toUpperCase());
+              const durationMs =
+                typeof value.durationMs === "number" && Number.isFinite(value.durationMs)
+                  ? value.durationMs
+                  : typeof value.duration_ms === "number" && Number.isFinite(value.duration_ms)
+                    ? value.duration_ms
+                    : null;
+              const hookCount =
+                typeof value.hookCount === "number" && Number.isFinite(value.hookCount) ? value.hookCount : null;
+              if (durationMs !== null) {
+                const seconds = durationMs >= 1000 ? `${(durationMs / 1000).toFixed(1)} s` : `${Math.round(durationMs)} ms`;
+                fallbackPreview = `${prettySubtype} (${seconds})`;
+              } else if (hookCount !== null) {
+                fallbackPreview = `${prettySubtype} (${hookCount} hook${hookCount === 1 ? "" : "s"})`;
+              } else {
+                fallbackPreview = prettySubtype;
+              }
+            }
+          }
           const preview = textBlocks[0]
             ? normalizePreview(textBlocks[0])
-            : normalizePreview(asString(message.id || rawType || role));
+            : normalizePreview(fallbackPreview || asString(message.id || rawType || role));
 
           pushEvent(
             {
               timestampMs,
               sessionId,
               eventKind: eventKindFromRole(role),
-              rawType: rawType || "message",
+              rawType: rawType === "system" && subtype ? subtype : rawType || "message",
               role,
               preview,
-              textBlocks,
-              parentToolUseId: asString(value.parent_tool_use_id || value.parentUuid),
+              textBlocks: textBlocks.length > 0 ? textBlocks : fallbackPreview ? [fallbackPreview] : [],
+              hasError: rawType === "system" && (Boolean(value.error) || subtype.includes("error")),
+              parentToolUseId: asString(value.parent_tool_use_id || value.parentToolUseId),
               parentEventId,
               tocLabel: preview,
-              searchChunks: [rawType, role, asString(message.id), ...textBlocks],
+              searchChunks: [rawType, subtype, role, asString(message.id), fallbackPreview, ...textBlocks],
               raw: value,
             },
             row.offset,
@@ -170,7 +199,7 @@ export class ClaudeParser implements TraceParser {
                 toolType,
                 functionName: toolName,
                 toolArgsText,
-                parentToolUseId: asString(value.parent_tool_use_id || value.parentUuid),
+                parentToolUseId: asString(value.parent_tool_use_id || value.parentToolUseId),
                 parentEventId: asString(value.uuid || parentEventId),
                 tocLabel: `Tool: ${toolName}`,
                 searchChunks: [rawType, role, itemType, toolName, toolCallId, toolType, toolArgsText],
@@ -209,7 +238,7 @@ export class ClaudeParser implements TraceParser {
                 toolType,
                 toolResultText,
                 hasError: isError,
-                parentToolUseId: asString(value.parent_tool_use_id || value.parentUuid),
+                parentToolUseId: asString(value.parent_tool_use_id || value.parentToolUseId),
                 parentEventId: asString(value.uuid || parentEventId),
                 tocLabel: `Result: ${toolCallId || "tool"}`,
                 searchChunks: [rawType, role, itemType, toolCallId, toolType, toolResultText],
@@ -232,7 +261,7 @@ export class ClaudeParser implements TraceParser {
                 role: "assistant",
                 preview,
                 textBlocks: thinkingText ? [thinkingText] : [],
-                parentToolUseId: asString(value.parent_tool_use_id || value.parentUuid),
+                parentToolUseId: asString(value.parent_tool_use_id || value.parentToolUseId),
                 parentEventId: asString(value.uuid || parentEventId),
                 tocLabel: thinkingText ? preview : "Thinking",
                 searchChunks: [rawType, role, itemType, thinkingText],
@@ -254,7 +283,7 @@ export class ClaudeParser implements TraceParser {
               role,
               preview,
               textBlocks,
-              parentToolUseId: asString(value.parent_tool_use_id || value.parentUuid),
+              parentToolUseId: asString(value.parent_tool_use_id || value.parentToolUseId),
               parentEventId: asString(value.uuid || parentEventId),
               tocLabel: preview,
               searchChunks: [rawType, role, itemType, ...textBlocks],

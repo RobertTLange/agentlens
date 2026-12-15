@@ -1,9 +1,10 @@
-import type { AgentKind, AppConfig, ModelTokenShare, NormalizedEvent, TokenTotals } from "@agentlens/contracts";
+import type { AgentKind, AppConfig, ModelCallUsage, ModelTokenShare, NormalizedEvent, TokenTotals } from "@agentlens/contracts";
 import { estimateUsageCost, resolveContextWindowTokens } from "./pricing.js";
 import { serviceTierMultiplier } from "./serviceTier.js";
 import { asRecord, asString } from "./utils.js";
 
 export interface SessionUsagePoint {
+  eventId?: string;
   timestampMs: number;
   agent: AgentKind;
   model: string;
@@ -14,9 +15,11 @@ export interface SessionUsagePoint {
   reasoningOutputTokens: number;
   totalTokens: number;
   costUsd: number;
+  costKnown?: boolean;
+  modelUsage?: ModelCallUsage | null;
 }
 
-interface SessionMetrics {
+export interface SessionMetrics {
   tokenTotals: TokenTotals;
   modelTokenSharesTop: ModelTokenShare[];
   modelTokenSharesEstimated: boolean;
@@ -145,6 +148,20 @@ function codexBillableInputTokens(record: Record<string, unknown>): number {
   return codexInputIncludesCached(record) ? Math.max(0, inputTokens - cachedReadTokens) : inputTokens;
 }
 
+function codexOutputTokens(record: Record<string, unknown>): number {
+  const outputTokens = toNumber(record.output_tokens);
+  const reasoningOutputTokens = toNumber(record.reasoning_output_tokens);
+  if (reasoningOutputTokens <= 0) return outputTokens;
+  const totalTokens = toNumber(record.total_tokens);
+  if (totalTokens > 0) {
+    const promptTokens = codexPromptTokens(record);
+    if (promptTokens + outputTokens >= totalTokens && promptTokens + outputTokens + reasoningOutputTokens > totalTokens) {
+      return outputTokens;
+    }
+  }
+  return outputTokens + reasoningOutputTokens;
+}
+
 function tokenTotalsFromOpenCodeTokensRecord(record: Record<string, unknown>): TokenTotals {
   const cache = asRecord(record.cache);
   const totals = emptyTokenTotals();
@@ -246,6 +263,7 @@ function usagePointFromTotals(
 ): SessionUsagePoint | null {
   if (event.timestampMs === null || event.timestampMs <= 0) return null;
   return {
+    eventId: event.eventId,
     timestampMs: event.timestampMs,
     agent,
     model,
@@ -256,6 +274,12 @@ function usagePointFromTotals(
     reasoningOutputTokens: totals.reasoningOutputTokens,
     totalTokens: totals.totalTokens,
     costUsd: costUsd === null ? 0 : Number(costUsd.toFixed(6)),
+    costKnown: costUsd !== null,
+    modelUsage: agent === "cursor" ? null : {
+      agent, model, inputTokens: totals.inputTokens + totals.cachedReadTokens + totals.cachedCreateTokens,
+      cachedInputTokens: totals.cachedReadTokens, outputTokens: totals.outputTokens + totals.reasoningOutputTokens,
+      totalTokens: totals.totalTokens, costUsd,
+    },
   };
 }
 
@@ -361,6 +385,7 @@ function deriveCodexMetrics(events: NormalizedEvent[], config: AppConfig): Sessi
   let currentServiceTier = "";
   let latestTotals = emptyTokenTotals();
   let prevTotalTokens: number | null = null;
+  let previousCallUsage: Record<string, unknown> | undefined;
   let maxContextPct: number | null = null;
   let costTotal = 0;
   let costKnown = config.cost.enabled;
@@ -389,6 +414,18 @@ function deriveCodexMetrics(events: NormalizedEvent[], config: AppConfig): Sessi
     const totalUsage = asRecord(info.total_token_usage);
     const lastUsage = asRecord(info.last_token_usage);
     latestTotals = tokenTotalsFromCodexUsageRecord(totalUsage);
+
+    const repeatedUsage = prevTotalTokens !== null && latestTotals.totalTokens === prevTotalTokens;
+    const callUsage = Object.keys(lastUsage).length > 0 ? lastUsage : previousCallUsage
+      ? Object.fromEntries(Object.entries(totalUsage).map(([key, value]) => [key, Math.max(0, toNumber(value) - toNumber(previousCallUsage![key]))]))
+      : null;
+    previousCallUsage = totalUsage;
+    const markCallUsage = (point: SessionUsagePoint): SessionUsagePoint => ({ ...point, modelUsage: repeatedUsage || !callUsage ? null : {
+      agent: "codex", model: currentModel || "<unknown>", inputTokens: codexPromptTokens(callUsage),
+      cachedInputTokens: toNumber(callUsage.cached_input_tokens), outputTokens: codexOutputTokens(callUsage),
+      totalTokens: tokenTotalsFromCodexUsageRecord(callUsage).totalTokens,
+      costUsd: Object.keys(lastUsage).length && point.costKnown ? point.costUsd : null,
+    } });
 
     const deltaTotal = prevTotalTokens === null ? latestTotals.totalTokens : Math.max(0, latestTotals.totalTokens - prevTotalTokens);
     if (deltaTotal > 0) {
@@ -429,11 +466,11 @@ function deriveCodexMetrics(events: NormalizedEvent[], config: AppConfig): Sessi
       }
       const usageTotals = tokenTotalsFromCodexUsageRecord(pricedUsage);
       const usagePoint = usagePointFromTotals(event, "codex", currentModel, usageTotals, cost);
-      if (usagePoint) usagePoints.push(usagePoint);
+      if (usagePoint) usagePoints.push(markCallUsage(usagePoint));
     } else {
       const usageTotals = tokenTotalsFromCodexUsageRecord(pricedUsage);
       const usagePoint = usagePointFromTotals(event, "codex", "<unknown>", usageTotals, null);
-      if (usagePoint) usagePoints.push(usagePoint);
+      if (usagePoint) usagePoints.push(markCallUsage(usagePoint));
     }
   }
 
@@ -724,10 +761,15 @@ const ANTIGRAVITY_TOKEN_FIELDS = ["input_tokens", "cache_read_tokens", "output_t
 
 /** Antigravity CLI (1.5+) puts the model and token counts on each model response row. */
 function deriveAntigravityMetrics(events: NormalizedEvent[], config: AppConfig): SessionMetrics {
+  const firstKnownModel =
+    events.map((event) => asString(asRecord(event.raw).model).trim()).find((model) => model.length > 0) || "";
+  let lastKnownModel = firstKnownModel;
   return deriveReportedUsageMetrics(events, config, "antigravity", (raw) => {
+    const explicitModel = asString(raw.model).trim();
+    if (explicitModel) lastKnownModel = explicitModel;
     if (!ANTIGRAVITY_TOKEN_FIELDS.some((field) => typeof raw[field] === "number")) return null;
     return {
-      model: asString(raw.model) || "<unknown>",
+      model: explicitModel || lastKnownModel || "<unknown>",
       totals: finalizeTokenTotals({
         ...emptyTokenTotals(),
         inputTokens: toNumber(raw.input_tokens),
@@ -934,6 +976,41 @@ function deriveSakanaMetrics(events: NormalizedEvent[], config: AppConfig): Sess
     costEstimateUsd: hasUsageRow ? finalizeCostTotal(costKnown, costTotal) : null,
     usagePoints,
   };
+}
+
+export function attachEventTokenUsage(events: NormalizedEvent[], usagePoints: SessionUsagePoint[]): NormalizedEvent[] {
+  if (events.length === 0 || usagePoints.length === 0) return events;
+  const usageById = new Map<string, SessionUsagePoint["modelUsage"]>();
+  for (const point of usagePoints) {
+    if (!point.eventId || point.agent === "cursor" || !point.modelUsage) continue;
+    if (!Number.isFinite(point.modelUsage.totalTokens) || point.modelUsage.totalTokens <= 0) continue;
+    usageById.set(point.eventId, point.modelUsage);
+  }
+  if (usageById.size === 0) return events;
+  return events.map((event) => {
+    const modelUsage = usageById.get(event.eventId);
+    if (!modelUsage) return event;
+    return { ...event, consumedTokens: modelUsage.totalTokens, modelUsage };
+  });
+}
+
+export function attachSingleEventTokenUsage(event: NormalizedEvent, usagePoints: SessionUsagePoint[]): NormalizedEvent {
+  for (const point of usagePoints) {
+    if (point.eventId !== event.eventId || point.agent === "cursor" || !point.modelUsage) continue;
+    if (!Number.isFinite(point.modelUsage.totalTokens) || point.modelUsage.totalTokens <= 0) continue;
+    return { ...event, consumedTokens: point.modelUsage.totalTokens, modelUsage: point.modelUsage };
+  }
+  return event;
+}
+
+export function collectUsageCheckpointEventIds(usagePoints: SessionUsagePoint[]): Set<string> {
+  const ids = new Set<string>();
+  for (const point of usagePoints) {
+    if (!point.eventId || point.agent === "cursor" || !point.modelUsage) continue;
+    if (!Number.isFinite(point.modelUsage.totalTokens) || point.modelUsage.totalTokens <= 0) continue;
+    ids.add(point.eventId);
+  }
+  return ids;
 }
 
 export function deriveSessionMetrics(events: NormalizedEvent[], agent: AgentKind, config: AppConfig): SessionMetrics {

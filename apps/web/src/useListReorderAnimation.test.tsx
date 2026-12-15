@@ -86,5 +86,25 @@ describe("useListReorderAnimation", () => {
     expect(rafSpy).toHaveBeenCalled();
     rafSpy.mockRestore();
   });
+
+  it("cancels a pending animation frame when another reorder arrives mid-flight", () => {
+    let nextFrameId = 1;
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => nextFrameId++);
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    const { rerender } = render(<ReorderHarness parentTop={100} itemTop={140} parentScrollTop={0} />);
+    rafSpy.mockClear();
+    cancelSpy.mockClear();
+
+    rerender(<ReorderHarness parentTop={100} itemTop={180} parentScrollTop={0} />);
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+
+    rerender(<ReorderHarness parentTop={100} itemTop={220} parentScrollTop={0} />);
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(rafSpy).toHaveBeenCalledTimes(2);
+
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
+  });
 });
 

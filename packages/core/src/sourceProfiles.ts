@@ -33,7 +33,7 @@ export const DEFAULT_SOURCE_PROFILES: Record<string, SourceProfileConfig> = {
   },
   claude_history: {
     name: "claude_history",
-    enabled: true,
+    enabled: false,
     roots: ["~/.claude"],
     includeGlobs: ["history.jsonl"],
     excludeGlobs: [],
@@ -127,7 +127,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   },
   activityHeatmap: {
     metric: "sessions",
-    color: "#dc2626",
+    color: "#16a34a",
   },
   redaction: {
     mode: "strict",

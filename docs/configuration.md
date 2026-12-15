@@ -66,6 +66,8 @@ timeoutMs = 5000
 
 AgentLens can derive a persistent local RAG index from redacted normalized traces. The worker only summarizes traces that have been quiet for at least `quietPeriodMs`; active traces remain available through the live Inspector APIs until they age out.
 
+Install the Headless CLI with `npm install -g @roberttlange/headless` and verify your agent setup with `headless --check`. The worker must be able to find `headless` on its PATH, or `headlessExecutable` must point to its absolute path.
+
 ```toml
 [rag]
 enabled = true

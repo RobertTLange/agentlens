@@ -33,8 +33,16 @@ import {
 } from "./discovery.js";
 import { ParserRegistry } from "./parsers/index.js";
 import { loadPricedConfig } from "./pricingCache.js";
-import { deriveSessionMetrics, type SessionUsagePoint } from "./metrics.js";
-import { redactEvents } from "./redaction.js";
+import {
+  attachEventTokenUsage,
+  attachSingleEventTokenUsage,
+  collectUsageCheckpointEventIds,
+  deriveSessionMetrics,
+  type SessionMetrics,
+  type SessionUsagePoint,
+} from "./metrics.js";
+import { redactEvents, redactText } from "./redaction.js";
+import { inferSessionNaming } from "./sessionNaming.js";
 import {
   DEFAULT_MAX_WATCHED_SAKANA_DIRS,
   SAKANA_FAILURE_COOLDOWN_MS,
@@ -108,6 +116,7 @@ export interface TracePageOptions {
   /** Live tail: events from this filtered-list position on (a previous page's liveCursor). */
   after?: string;
   includeMeta?: boolean;
+  includeUsage?: boolean;
   eventPayload?: TraceEventPayloadMode;
 }
 
@@ -230,15 +239,19 @@ function buildSessionActivityArtifacts(events: NormalizedEvent[]): SessionActivi
   };
 }
 
+function buildSessionUsageArtifactsFromPoints(
+  eventCount: number,
+  usagePoints: SessionUsagePoint[],
+): SessionUsageArtifacts {
+  return { eventCount, usagePoints };
+}
+
 function buildSessionUsageArtifacts(
   events: NormalizedEvent[],
   agent: AgentKind,
   config: AppConfig,
 ): SessionUsageArtifacts {
-  return {
-    eventCount: events.length,
-    usagePoints: deriveSessionMetrics(events, agent, config).usagePoints,
-  };
+  return buildSessionUsageArtifactsFromPoints(events.length, deriveSessionMetrics(events, agent, config).usagePoints);
 }
 
 function compactActivityArtifacts(artifacts: SessionActivityArtifacts): SessionActivityArtifacts {
@@ -410,9 +423,12 @@ function isPassiveActivityEvent(event: NormalizedEvent): boolean {
   const payloadType = normalizeMarkerText(payload.type);
   const partType = normalizeMarkerText(part.type);
 
+  if (rawType === "api request" || payloadType === "task started") return false;
   if (rawType === "token count" || payloadType === "token count") return true;
   if (rawType === "token usage" || rawType === "middleware" || rawType === "queue" || rawType === "accepted") return true;
-  if (rawType === "last prompt" || rawType === "ai title" || rawType === "permission mode") return true;
+  if (rawType === "last prompt" || rawType === "ai title" || rawType === "custom title" || rawType === "permission mode") return true;
+  if (rawType === "turn duration" || rawType === "stop hook summary" || rawType === "away summary") return true;
+  if (rawType === "mode" || rawType === "session owner" || rawType === "atis latch" || rawType === "cost state" || rawType === "continued in") return true;
   if (rawType === "attachment" || rawType === "file history snapshot" || rawType === "queue operation") return true;
   if (rawType === "model change" || rawType === "thinking level change") return true;
   if (rawType === "info" || rawType === "session" || rawType === "session meta" || rawType === "session diff meta") return true;
@@ -482,6 +498,15 @@ function isTerminalDoneEvent(event: NormalizedEvent): boolean {
   if (hasFinalAnswerMarker(event)) return true;
   if (
     event.eventKind === "assistant" &&
+    eventRawType === "planner response" &&
+    event.textBlocks.length > 0 &&
+    normalizeMarkerText(raw.status) === "done" &&
+    (!Array.isArray(raw.tool_calls) || raw.tool_calls.length === 0)
+  ) {
+    return true;
+  }
+  if (
+    event.eventKind === "assistant" &&
     (rawType === "gemini" ||
       rawType === "model" ||
       rawType === "cursor jsonl assistant" ||
@@ -492,6 +517,46 @@ function isTerminalDoneEvent(event: NormalizedEvent): boolean {
     return true;
   }
 
+  return false;
+}
+
+const USER_INTERRUPT_PATTERN = /\[Request interrupted by user[^\]]*\]/i;
+
+function isUserInterruptEvent(event: NormalizedEvent): boolean {
+  const raw = asRecord(event.raw);
+  const payload = asRecord(raw.payload);
+  const rawType = normalizeMarkerText(event.rawType || raw.type);
+  const payloadType = normalizeMarkerText(payload.type);
+  if (rawType === "turn aborted" || payloadType === "turn aborted") return true;
+  if (rawType === "interrupted" || payloadType === "interrupted") return true;
+  const text = [event.preview, ...event.textBlocks, event.toolResultText].join(" ");
+  return USER_INTERRUPT_PATTERN.test(text);
+}
+
+function hasPendingModelResponse(events: NormalizedEvent[]): boolean {
+  for (let idx = events.length - 1; idx >= 0; idx -= 1) {
+    const event = events[idx];
+    if (!event) continue;
+    const raw = asRecord(event.raw);
+    const payload = asRecord(raw.payload);
+    const rawType = normalizeMarkerText(event.rawType || raw.type);
+    const payloadType = normalizeMarkerText(payload.type);
+
+    if (rawType === "api request" || payloadType === "task started") return true;
+    if (isPassiveActivityEvent(event)) continue;
+    if (rawType === "history entry") return false;
+    if (isUserInterruptEvent(event)) return false;
+
+    if (
+      event.eventKind === "user" ||
+      event.eventKind === "tool_result" ||
+      event.eventKind === "reasoning" ||
+      event.eventKind === "compaction"
+    ) {
+      return true;
+    }
+    return false;
+  }
   return false;
 }
 
@@ -554,6 +619,16 @@ function deriveActivityStatus(options: ActivityStatusOptions): ActivityStatus {
     return { status: "idle", reason: "terminal_done" };
   }
 
+  if (hasPendingModelResponse(options.events)) {
+    return applyFreshnessTtl(
+      { status: "running", reason: "pending_model_response_fresh" },
+      options.updatedMs,
+      options.nowMs,
+      options.scanConfig,
+      options.scanConfig.statusWaitingTtlMs,
+    );
+  }
+
   if (options.updatedMs > 0) {
     const runningAgeMs = Math.max(0, options.nowMs - options.updatedMs);
     const runningTtlMs = Math.max(0, options.scanConfig.statusRunningTtlMs);
@@ -563,6 +638,12 @@ function deriveActivityStatus(options: ActivityStatusOptions): ActivityStatus {
   }
 
   return { status: "idle", reason: "no_active_signal" };
+}
+
+function lastActivityTimestampMs(summary: Pick<TraceSummary, "lastEventTs" | "mtimeMs">): number {
+  return typeof summary.lastEventTs === "number" && Number.isFinite(summary.lastEventTs) && summary.lastEventTs > 0
+    ? summary.lastEventTs
+    : summary.mtimeMs;
 }
 
 function withDerivedActivityStatus(
@@ -576,7 +657,7 @@ function withDerivedActivityStatus(
   const activityStatus = deriveActivityStatus({
     events,
     unmatchedToolUses: summary.unmatchedToolUses,
-    updatedMs: Math.max(summary.lastEventTs ?? 0, fileMtimeMs),
+    updatedMs: lastActivityTimestampMs({ lastEventTs: summary.lastEventTs, mtimeMs: fileMtimeMs }),
     nowMs: nowMsValue,
     scanConfig,
   });
@@ -609,7 +690,7 @@ function withDerivedActivityStatus(
 
 function withAgedActivityStatus(summary: TraceSummary, fileMtimeMs: number, scanConfig: AppConfig["scan"], nowMsValue: number): TraceSummary {
   if (summary.activityStatus === "idle") return summary;
-  const updatedMs = Math.max(summary.lastEventTs ?? 0, fileMtimeMs);
+  const updatedMs = lastActivityTimestampMs({ lastEventTs: summary.lastEventTs, mtimeMs: fileMtimeMs });
   if (updatedMs <= 0) {
     return { ...summary, activityStatus: "idle", activityReason: "stale_timeout" };
   }
@@ -624,6 +705,9 @@ function withAgedActivityStatus(summary: TraceSummary, fileMtimeMs: number, scan
   if (summary.unmatchedToolUses > 0) {
     if (summary.activityStatus === "running" && summary.activityReason === "pending_tool_use_fresh") return summary;
     return { ...summary, activityStatus: "running", activityReason: "pending_tool_use_fresh" };
+  }
+  if (summary.activityStatus === "running" && summary.activityReason === "pending_model_response_fresh") {
+    return summary;
   }
   if (summary.activityStatus === "running" && ageMs > runningTtlMs) {
     return { ...summary, activityStatus: "idle", activityReason: "stale_timeout" };
@@ -640,6 +724,7 @@ function summarize(
   parseError: string,
   config: AppConfig,
   nowMsValue: number,
+  precomputedMetrics?: SessionMetrics,
 ): TraceSummary {
   const eventKindCounts = emptyEventKindCounts();
   const topToolCounts = new Map<string, number>();
@@ -692,7 +777,7 @@ function summarize(
     if (!toolUseIds.has(id)) unmatchedToolResults += 1;
   }
 
-  const updatedMs = Math.max(lastEventTs ?? 0, file.mtimeMs);
+  const updatedMs = lastActivityTimestampMs({ lastEventTs, mtimeMs: file.mtimeMs });
   const activityStatus = deriveActivityStatus({
     events,
     unmatchedToolUses,
@@ -701,7 +786,24 @@ function summarize(
     scanConfig: config.scan,
   });
   const activityBinsMeta = buildActivityBins(events);
-  const sessionMetrics = deriveSessionMetrics(events, agent, config);
+  const sessionMetrics = precomputedMetrics ?? deriveSessionMetrics(events, agent, config);
+  const sessionNaming = inferSessionNaming({
+    agent,
+    sourceProfile: file.sourceProfile,
+    path: file.path,
+    sessionId,
+    events,
+    ...(file.sakanaHome ? { sakanaHomes: [file.sakanaHome] } : {}),
+  });
+  const redactedCwd = sessionNaming.cwd ? redactText(sessionNaming.cwd, config.redaction) : "";
+  const redactedProjectName = sessionNaming.projectName
+    ? redactText(sessionNaming.projectName, config.redaction)
+    : "";
+  const redactedTitle = sessionNaming.title ? redactText(sessionNaming.title, config.redaction) : "";
+  const redactedLatestPrompt = sessionNaming.latestUserPrompt
+    ? redactText(sessionNaming.latestUserPrompt, config.redaction)
+    : "";
+  const redactedLastAction = sessionNaming.lastAction ? redactText(sessionNaming.lastAction, config.redaction) : "";
   const topTools: NamedCount[] = Array.from(topToolCounts.entries())
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 12)
@@ -714,6 +816,11 @@ function summarize(
     agent,
     parser,
     sessionId,
+    ...(redactedCwd ? { cwd: redactedCwd } : {}),
+    ...(redactedProjectName ? { projectName: redactedProjectName } : {}),
+    ...(redactedTitle ? { title: redactedTitle } : {}),
+    ...(redactedLatestPrompt ? { latestUserPrompt: redactedLatestPrompt } : {}),
+    ...(redactedLastAction ? { lastAction: redactedLastAction } : {}),
     sizeBytes: file.sizeBytes,
     mtimeMs: file.mtimeMs,
     firstEventTs,
@@ -748,7 +855,12 @@ function summarize(
 }
 
 function sortSummaries(items: TraceSummary[]): TraceSummary[] {
-  return [...items].sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));
+  return [...items].sort(
+    (a, b) =>
+      lastActivityTimestampMs(b) - lastActivityTimestampMs(a) ||
+      b.mtimeMs - a.mtimeMs ||
+      a.path.localeCompare(b.path),
+  );
 }
 
 function buildToc(events: NormalizedEvent[]): TraceTocItem[] {
@@ -2004,6 +2116,7 @@ export class TraceIndex extends EventEmitter {
     this.perf.fullReparseCount += 1;
     try {
       const parsed = await this.parserRegistry.parseFile(file);
+      const sessionMetrics = deriveSessionMetrics(parsed.events, parsed.agent, this.config);
       const summary = summarize(
         file,
         parsed.agent,
@@ -2013,6 +2126,7 @@ export class TraceIndex extends EventEmitter {
         parsed.parseError,
         this.config,
         refreshNowMs,
+        sessionMetrics,
       );
       const redactedEvents = redactEvents(parsed.events, this.config.redaction);
       const activityArtifacts = buildSessionActivityArtifacts(redactedEvents);
@@ -2025,7 +2139,7 @@ export class TraceIndex extends EventEmitter {
         cachedFullEvents: redactedEvents,
         cachedRawEvents: parsed.events,
         activityArtifacts,
-        usageArtifacts: buildSessionUsageArtifacts(parsed.events, parsed.agent, this.config),
+        usageArtifacts: buildSessionUsageArtifactsFromPoints(parsed.events.length, sessionMetrics.usagePoints),
         pinnedMaterializedAtMs: current?.pinnedMaterializedAtMs ?? 0,
       });
       this.cursorById.set(file.id, {
@@ -2038,10 +2152,11 @@ export class TraceIndex extends EventEmitter {
 
       const appended = Math.max(0, redactedEvents.length - previousCount);
       if (appended > 0) {
+        const tailEvents = redactedEvents.slice(-Math.min(40, appended));
         this.emitStream("events_appended", {
           id: file.id,
           appended,
-          latestEvents: redactedEvents.slice(-Math.min(40, appended)),
+          latestEvents: attachEventTokenUsage(tailEvents, this.getSessionUsageArtifacts(file.id).usagePoints),
         });
       }
       return true;
@@ -2110,32 +2225,71 @@ export class TraceIndex extends EventEmitter {
     }
 
     const priorToolByCallId = new Map<string, { toolName: string; toolType: string }>();
+    const priorResultCallIds = new Set<string>();
     for (const prior of current.cachedRawEvents) {
-      if (prior.eventKind !== "tool_use") continue;
       const callId = prior.toolCallId || prior.toolUseId;
-      if (!callId || (!prior.toolName && !prior.toolType)) continue;
-      priorToolByCallId.set(callId, { toolName: prior.toolName, toolType: prior.toolType });
+      if (!callId) continue;
+      if (prior.eventKind === "tool_use") {
+        priorToolByCallId.set(callId, { toolName: prior.toolName, toolType: prior.toolType });
+      } else if (prior.eventKind === "tool_result") {
+        priorResultCallIds.add(callId);
+      }
+    }
+    const pendingPriorTools: Array<{ id: string; toolName: string; toolType: string }> = [];
+    for (const [id, info] of priorToolByCallId.entries()) {
+      if (!priorResultCallIds.has(id)) {
+        pendingPriorTools.push({ id, ...info });
+      }
     }
     const baseIndex = current.summary.eventCount;
     const baseOffset = Math.max(0, cursor.parsedSizeBytes - byteLengthUtf8(cursor.pendingText));
-    const rebaseEvents = (events: NormalizedEvent[]): NormalizedEvent[] =>
-      events.map((event, idx) => {
+    const rebaseEvents = (events: NormalizedEvent[]): NormalizedEvent[] => {
+      const remainingPriorTools = [...pendingPriorTools];
+      const chunkToolIds = new Set<string>();
+      for (const item of events) {
+        if (item.eventKind === "tool_use") {
+          const id = item.toolCallId || item.toolUseId;
+          if (id) chunkToolIds.add(id);
+        }
+      }
+      return events.map((event, idx) => {
         const nextIndex = baseIndex + idx + 1;
         const nextOffset = baseOffset + event.offset;
+        let toolUseId = event.toolUseId;
+        let toolCallId = event.toolCallId;
         let toolName = event.toolName;
         let toolType = event.toolType;
         let tocLabel = event.tocLabel;
         let searchText = event.searchText;
-        if (event.eventKind === "tool_result" && (!toolName || !toolType)) {
-          const callId = event.toolCallId || event.toolUseId;
-          const prior = callId ? priorToolByCallId.get(callId) : undefined;
+        if (event.eventKind === "tool_result") {
+          const callId = toolCallId || toolUseId;
+          let prior = callId ? priorToolByCallId.get(callId) : undefined;
+          if (
+            !prior &&
+            (!callId || !chunkToolIds.has(callId)) &&
+            current.summary.agent === "antigravity" &&
+            remainingPriorTools.length > 0
+          ) {
+            const matchIdx =
+              toolType && toolType !== "generic"
+                ? remainingPriorTools.findIndex((entry) => entry.toolType === toolType)
+                : 0;
+            const matched = matchIdx >= 0 ? remainingPriorTools.splice(matchIdx, 1)[0] : remainingPriorTools.shift();
+            if (matched) {
+              toolUseId = matched.id;
+              toolCallId = matched.id;
+              prior = { toolName: matched.toolName, toolType: matched.toolType };
+            }
+          }
           if (prior) {
-            if (!toolName && prior.toolName) {
+            if ((!toolName || toolName === "GENERIC") && prior.toolName) {
               toolName = prior.toolName;
-              if (tocLabel === "Result: tool") tocLabel = `Result: ${toolName}`;
+              if (tocLabel === "Result: tool" || tocLabel === "Result: GENERIC") {
+                tocLabel = `Result: ${toolName}`;
+              }
               searchText = `${searchText}\n${toolName.toLowerCase()}`;
             }
-            if (!toolType && prior.toolType) {
+            if ((!toolType || toolType === "generic") && prior.toolType) {
               toolType = prior.toolType;
               searchText = `${searchText}\n${toolType.toLowerCase()}`;
             }
@@ -2147,18 +2301,22 @@ export class TraceIndex extends EventEmitter {
           offset: nextOffset,
           sessionId: event.sessionId || current.summary.sessionId,
           eventId: `${event.traceId}:${nextIndex}:${nextOffset}`,
+          toolUseId,
+          toolCallId,
           toolName,
           toolType,
           tocLabel,
           searchText,
         };
       });
+    };
 
     const rebasedEvents = rebaseEvents(redactedNewEvents);
     const rebasedRawEvents = rebaseEvents(parsed.events);
     const mergedEvents = current.cachedFullEvents.concat(rebasedEvents);
     const mergedRawEvents = current.cachedRawEvents.concat(rebasedRawEvents);
     const activityArtifacts = buildSessionActivityArtifacts(mergedEvents);
+    const sessionMetrics = deriveSessionMetrics(mergedRawEvents, current.summary.agent, this.config);
     const mergedSummary = summarize(
       file,
       current.summary.agent,
@@ -2168,6 +2326,7 @@ export class TraceIndex extends EventEmitter {
       "",
       this.config,
       refreshNowMs,
+      sessionMetrics,
     );
     const summary: TraceSummary = {
       ...mergedSummary,
@@ -2182,7 +2341,7 @@ export class TraceIndex extends EventEmitter {
       cachedFullEvents: mergedEvents,
       cachedRawEvents: mergedRawEvents,
       activityArtifacts,
-      usageArtifacts: buildSessionUsageArtifacts(mergedRawEvents, current.summary.agent, this.config),
+      usageArtifacts: buildSessionUsageArtifactsFromPoints(mergedRawEvents.length, sessionMetrics.usagePoints),
       pinnedMaterializedAtMs: current.pinnedMaterializedAtMs,
     });
     this.cursorById.set(file.id, {
@@ -2192,11 +2351,12 @@ export class TraceIndex extends EventEmitter {
     });
     this.perf.incrementalAppendCount += 1;
 
+    const tailEvents = rebasedEvents.slice(-Math.min(40, rebasedEvents.length));
     this.emitStream("trace_updated", { summary });
     this.emitStream("events_appended", {
       id: file.id,
       appended: rebasedEvents.length,
-      latestEvents: rebasedEvents.slice(-Math.min(40, rebasedEvents.length)),
+      latestEvents: attachEventTokenUsage(tailEvents, this.getSessionUsageArtifacts(file.id).usagePoints),
     });
     return true;
   }
@@ -2448,12 +2608,21 @@ export class TraceIndex extends EventEmitter {
   getTracePage(id: string, options: TracePageOptions = {}): TracePage {
     const detail = this.getSessionDetail(id);
     const includeMeta = options.includeMeta ?? this.config.scan.includeMetaDefault;
-    const filtered = includeMeta ? detail.events : detail.events.filter((event) => event.eventKind !== "meta");
+    const includeUsage = options.includeUsage ?? false;
+    const usagePoints = this.getSessionUsageArtifacts(id).usagePoints;
+    const filtered = includeMeta
+      ? detail.events
+      : includeUsage
+        ? (() => {
+            const usageIds = collectUsageCheckpointEventIds(usagePoints);
+            return detail.events.filter((event) => event.eventKind !== "meta" || usageIds.has(event.eventId));
+          })()
+        : detail.events.filter((event) => event.eventKind !== "meta");
     const eventPayload = options.eventPayload ?? "full";
 
     const limit = Math.max(1, Math.min(5000, options.limit ?? this.config.scan.recentEventWindow));
     const { start, end } = tracePageRange(filtered.length, limit, options);
-    const pageEvents = filtered.slice(start, end);
+    const pageEvents = attachEventTokenUsage(filtered.slice(start, end), usagePoints);
     const events = eventPayload === "compact" ? pageEvents.map(compactEventForList) : pageEvents;
 
     return {
@@ -2467,11 +2636,16 @@ export class TraceIndex extends EventEmitter {
     };
   }
 
-  getTraceEvent(id: string, eventId: string, options: Pick<TracePageOptions, "includeMeta"> = {}): NormalizedEvent {
+  getTraceEvent(id: string, eventId: string, options: Pick<TracePageOptions, "includeMeta" | "includeUsage"> = {}): NormalizedEvent {
     const detail = this.getSessionDetail(id);
     const includeMeta = options.includeMeta ?? this.config.scan.includeMetaDefault;
-    const found = detail.events.find((event) => event.eventId === eventId);
-    if (!found || (!includeMeta && found.eventKind === "meta")) {
+    const includeUsage = options.includeUsage ?? false;
+    const rawFound = detail.events.find((event) => event.eventId === eventId);
+    if (!rawFound) {
+      throw new Error(`unknown trace event: ${eventId}`);
+    }
+    const found = attachSingleEventTokenUsage(rawFound, this.getSessionUsageArtifacts(id).usagePoints);
+    if (!includeMeta && found.eventKind === "meta" && !(includeUsage && found.modelUsage)) {
       throw new Error(`unknown trace event: ${eventId}`);
     }
     return found;

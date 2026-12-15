@@ -106,18 +106,32 @@ describe("activity year heatmap model", () => {
     const model = buildActivityYearHeatmapModel(year);
     const cells = model.cells;
 
-    expect(model.dayCount).toBe(7);
-    expect(model.weekCount).toBeGreaterThanOrEqual(2);
+    expect(model.dayCount).toBe(365);
+    expect(model.weekCount).toBe(53);
     expect(model.yearLabel).toContain("2026");
     expect(model.presentation.metric).toBe("sessions");
-    expect(cells).toHaveLength(7);
-    expect(model.weekLabels.length).toBeGreaterThan(0);
+    expect(cells).toHaveLength(365);
+    expect(model.weekLabels).toHaveLength(12);
+    expect(cells[0]).toMatchObject({ dateLocal: "2026-01-01", level: 0, totalSessionsInWindow: 0 });
+    expect(cells.at(-1)).toMatchObject({ dateLocal: "2026-12-31", level: 0 });
 
     const marchFirst = cells.find((cell) => cell?.dateLocal === "2026-03-01");
     expect(marchFirst).toBeTruthy();
     expect(marchFirst?.totalSessionsInWindow).toBe(4);
     expect(marchFirst?.totalEventCount).toBeGreaterThan(0);
     expect(marchFirst?.level).toBe(4);
+  });
+
+  it("includes February 29 in leap years even without activity", () => {
+    const year = makeYearFixture();
+    year.startDateLocal = "2024-08-15";
+    year.endDateLocal = "2024-10-10";
+    year.days = [];
+    const model = buildActivityYearHeatmapModel(year);
+    expect(model.cells).toHaveLength(366);
+    expect(model.dayCount).toBe(366);
+    expect(model.cells.find((cell) => cell.dateLocal === "2024-02-29")).toMatchObject({ level: 0 });
+    expect(model.weekLabels).toHaveLength(12);
   });
 
   it("uses daily heatmap values for yearly intensity", () => {
@@ -141,5 +155,27 @@ describe("activity year heatmap model", () => {
     expect(model.presentation.metric).toBe("total_cost_usd");
     expect(model.maxHeatmapValue).toBe(2.0);
     expect(marchFirst).toMatchObject({ heatmapValue: 2.0, level: 4 });
+  });
+
+  it("ignores prior-year days when computing calendar-year maxima and intensity levels", () => {
+    const year = makeYearFixture();
+    year.startDateLocal = "2025-12-31";
+    year.days.unshift({
+      dateLocal: "2025-12-31",
+      windowStartMs: Date.parse("2025-12-31T00:00:00.000Z"),
+      windowEndMs: Date.parse("2026-01-01T00:00:00.000Z"),
+      totalSessionsInWindow: 100,
+      heatmapValue: 100,
+      peakConcurrentSessions: 50,
+      peakConcurrentAtMs: Date.parse("2025-12-31T12:00:00.000Z"),
+      totalEventCount: 500,
+    });
+
+    const model = buildActivityYearHeatmapModel(year);
+    const marchFirst = model.cells.find((cell) => cell.dateLocal === "2026-03-01");
+
+    expect(model.maxDailySessions).toBe(4);
+    expect(model.maxHeatmapValue).toBe(4);
+    expect(marchFirst?.level).toBe(4);
   });
 });

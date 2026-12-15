@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -39,9 +39,10 @@ import {
 } from "./app.js";
 
 function buildTraceLog(sessionId: string, sequence: number, withToolEvents: boolean): string {
-  const firstTs = new Date(Date.UTC(2026, 1, 11, 10, 0, sequence)).toISOString();
-  const secondTs = new Date(Date.UTC(2026, 1, 11, 10, 0, sequence + 1)).toISOString();
-  const thirdTs = new Date(Date.UTC(2026, 1, 11, 10, 0, sequence + 2)).toISOString();
+  const baseMs = Date.UTC(2026, 1, 11, 10, 0, 0) + sequence * 10_000;
+  const firstTs = new Date(baseMs).toISOString();
+  const secondTs = new Date(baseMs + 1_000).toISOString();
+  const thirdTs = new Date(baseMs + 2_000).toISOString();
 
   const rows: string[] = [
     JSON.stringify({
@@ -1677,7 +1678,7 @@ describe("server api", () => {
     const yearPayload = yearResponse.json() as { activity: AgentActivityYear };
     expect(yearPayload.activity.presentation).toMatchObject({
       metric: "sessions",
-      color: "#dc2626",
+      color: "#16a34a",
     });
 
     await server.close();
@@ -3000,6 +3001,71 @@ describe("server api", () => {
         },
       });
     } finally {
+      await server.close();
+    }
+  });
+
+  it("hydrates a cold trace on demand for /api/trace/:id/event/:eventId", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agentlens-server-cold-event-"));
+    const codexDir = path.join(root, ".codex", "sessions", "2026", "02", "20");
+    await mkdir(codexDir, { recursive: true });
+    for (let i = 0; i < 130; i += 1) {
+      const sid = `cold-event-${String(i).padStart(4, "0")}x`;
+      const filePath = path.join(codexDir, `rollout-${String(i).padStart(3, "0")}-${sid}.jsonl`);
+      await writeFile(
+        filePath,
+        [
+          JSON.stringify({ timestamp: "2026-02-20T09:00:00.000Z", type: "session_meta", payload: { id: sid, cwd: "/tmp/cold" } }),
+          JSON.stringify({
+            timestamp: "2026-02-20T09:00:01.000Z",
+            type: "response_item",
+            payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: `msg ${sid}` }] },
+          }),
+        ].join("\n") + "\n",
+        "utf8",
+      );
+      const mtime = new Date(Date.UTC(2026, 1, 20, 10, 0, 0) + (130 - i) * 1_000);
+      await utimes(filePath, mtime, mtime);
+    }
+
+    const defaults = mergeConfig();
+    const disabledSources = Object.fromEntries(
+      Object.entries(defaults.sources).map(([name, profile]) => [name, { ...profile, enabled: false, roots: [] }]),
+    );
+    const config = mergeConfig({
+      sessionLogDirectories: [],
+      sources: {
+        ...disabledSources,
+        codex_test: { name: "codex_test", enabled: true, roots: [codexDir], includeGlobs: ["*.jsonl"], excludeGlobs: [], maxDepth: 2, agentHint: "codex" },
+      },
+    });
+    const configPath = path.join(root, "config.toml");
+    await saveConfig(config, configPath);
+
+    const oldestSessionId = "cold-event-0129x";
+    const probeIndex = new TraceIndex(config);
+    await probeIndex.refresh();
+    const olderSummary = probeIndex.getSummaries().find((s) => s.sessionId === oldestSessionId)!;
+    const probeEventId = probeIndex.getTracePage(olderSummary.id, { includeMeta: false }).events[0]!.eventId;
+
+    const background = vi
+      .spyOn(TraceIndex.prototype as unknown as { hydratePendingBatch: () => Promise<void> }, "hydratePendingBatch")
+      .mockResolvedValue(undefined);
+    const coldIndex = new TraceIndex(config);
+    const server = await createServer({ traceIndex: coldIndex, configPath, enableStatic: false });
+    try {
+      await coldIndex.start();
+      expect(() => coldIndex.resolveId(oldestSessionId)).toThrow(/unknown trace\/session/);
+
+      const eventRes = await server.inject({
+        method: "GET",
+        url: `/api/trace/${encodeURIComponent(oldestSessionId)}/event/${encodeURIComponent(probeEventId)}`,
+      });
+      expect(eventRes.statusCode).toBe(200);
+      expect((eventRes.json() as { event: { preview: string } }).event.preview).toContain(`msg ${oldestSessionId}`);
+    } finally {
+      background.mockRestore();
+      coldIndex.stop();
       await server.close();
     }
   });

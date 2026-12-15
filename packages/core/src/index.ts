@@ -12,6 +12,7 @@ export * from "./ragProjection.js";
 export * from "./ragStore.js";
 export * from "./discovery.js";
 export * from "./sakanaStore.js";
+export * from "./sessionNaming.js";
 export * from "./traceIndex.js";
 export * from "./snapshot.js";
 export { toMsWindow } from "./utils.js";

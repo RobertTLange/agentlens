@@ -42,10 +42,38 @@ function shouldRedact(config: AppConfig["redaction"]): boolean {
   return config.mode !== "off";
 }
 
-function redactString(value: string, replacement: string, valuePattern: RegExp): string {
+const INLINE_ASSIGNMENT_PATTERN = /\b([A-Za-z0-9_.-]+)(\s*=\s*)(?:"([^"\n]*)"|'([^'\n]*)'|([^\s,;"')\]}&]+))/g;
+const INLINE_JSON_STRING_FIELD_PATTERN = /"([^"\n]{1,64})"(\s*:\s*)"([^"\n]*)"/g;
+const INLINE_AUTH_HEADER_PATTERN = /\b(authorization\s*:\s*(?:bearer|basic|token)\s+)([^\s,;"')\]}]+)/gi;
+
+function redactString(value: string, replacement: string, patterns: CompiledPatterns): string {
   if (!value) return value;
-  const matcher = toGlobalRegex(valuePattern);
-  return value.replace(matcher, replacement);
+  const matcher = toGlobalRegex(patterns.value);
+  let out = value.replace(matcher, replacement);
+  out = out.replace(INLINE_AUTH_HEADER_PATTERN, (match, prefix: string, secret: string) =>
+    !secret || secret === replacement ? match : `${prefix}${replacement}`,
+  );
+  out = out.replace(
+    INLINE_ASSIGNMENT_PATTERN,
+    (match, key: string, sep: string, dqVal?: string, sqVal?: string, bareVal?: string) => {
+      if (!patterns.key.test(key)) return match;
+      if (dqVal !== undefined) {
+        if (!dqVal || dqVal === replacement) return match;
+        return `${key}${sep}"${replacement}"`;
+      }
+      if (sqVal !== undefined) {
+        if (!sqVal || sqVal === replacement) return match;
+        return `${key}${sep}'${replacement}'`;
+      }
+      if (!bareVal || bareVal === replacement) return match;
+      return `${key}${sep}${replacement}`;
+    },
+  );
+  out = out.replace(INLINE_JSON_STRING_FIELD_PATTERN, (match, key: string, sep: string, strVal: string) => {
+    if (!patterns.key.test(key) || !strVal || strVal === replacement) return match;
+    return `"${key}"${sep}"${replacement}"`;
+  });
+  return out;
 }
 
 function redactUnknown(
@@ -55,7 +83,7 @@ function redactUnknown(
   seen: WeakMap<object, unknown>,
 ): unknown {
   if (typeof value === "string") {
-    return redactString(value, replacement, patterns.value);
+    return redactString(value, replacement, patterns);
   }
   if (Array.isArray(value)) {
     return value.map((item) => redactUnknown(item, replacement, patterns, seen));
@@ -86,11 +114,11 @@ function redactEventWithCompiled(
 ): NormalizedEvent {
   const seen = new WeakMap<object, unknown>();
 
-  const preview = redactString(event.preview, replacement, patterns.value);
-  const textBlocks = event.textBlocks.map((text) => redactString(text, replacement, patterns.value));
-  const toolArgsText = redactString(event.toolArgsText, replacement, patterns.value);
-  const toolResultText = redactString(event.toolResultText, replacement, patterns.value);
-  const tocLabel = redactString(event.tocLabel, replacement, patterns.value);
+  const preview = redactString(event.preview, replacement, patterns);
+  const textBlocks = event.textBlocks.map((text) => redactString(text, replacement, patterns));
+  const toolArgsText = redactString(event.toolArgsText, replacement, patterns);
+  const toolResultText = redactString(event.toolResultText, replacement, patterns);
+  const tocLabel = redactString(event.tocLabel, replacement, patterns);
   const raw = redactUnknown(event.raw, replacement, patterns, seen) as Record<string, unknown>;
 
   return {
@@ -103,6 +131,12 @@ function redactEventWithCompiled(
     raw,
     searchText: `${preview}\n${event.rawType}\n${textBlocks.join("\n")}\n${toolArgsText}\n${toolResultText}`.toLowerCase(),
   };
+}
+
+export function redactText(value: string, config: AppConfig["redaction"]): string {
+  if (!value || !shouldRedact(config)) return value;
+  const patterns = compilePatterns(config);
+  return redactString(value, config.replacement, patterns);
 }
 
 export function redactEvent(event: NormalizedEvent, config: AppConfig["redaction"]): NormalizedEvent {

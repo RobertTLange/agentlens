@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { SessionActivityStatus, TraceSummary } from "@agentlens/contracts";
-import { iconForAgent, pathTail } from "./view-model.js";
+import { formatUsd, formatUsdCompact, iconForAgent, pathTail } from "./view-model.js";
 
 const ACTIVITY_BIN_COUNT = 12;
 const ACTIVITY_SPARKLINE_WIDTH = 56;
@@ -19,19 +19,15 @@ interface SessionTraceRowProps {
   isEntering: boolean;
   isOpening: boolean;
   isStopping: boolean;
-  isSendingInput: boolean;
-  inputValue: string;
   openError: string;
   stopError: string;
-  inputError: string;
   pulseSeq: number;
   nowMs: number;
   onSelect: (traceId: string) => void;
   onOpen: (traceId: string) => void;
-  onInputChange: (traceId: string, value: string) => void;
-  onInputSubmit: (traceId: string, value: string) => void;
   onTogglePath: (traceId: string) => void;
   onStop: (traceId: string) => void;
+  onFilterProject?: (projectName: string) => void;
   rowRef: (node: HTMLDivElement | null) => void;
   fmtTime: (ms: number | null) => string;
 }
@@ -417,7 +413,7 @@ function describeCompositionTooltip(pie: CompositionPieModel): string {
   ].join("\n");
 }
 
-export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
+function SessionTraceRowComponent(props: SessionTraceRowProps): JSX.Element {
   const {
     trace,
     activityStatus,
@@ -426,26 +422,56 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
     isEntering,
     isOpening,
     isStopping,
-    isSendingInput,
-    inputValue,
     openError,
     stopError,
-    inputError,
     pulseSeq,
     nowMs,
     onSelect,
     onOpen,
-    onInputChange,
-    onInputSubmit,
     onTogglePath,
     onStop,
+    onFilterProject,
     rowRef,
     fmtTime,
   } = props;
   const traceIcon = iconForAgent(trace.agent);
-  const sessionName = trace.sessionId || trace.id;
+  const rawSessionId = trace.sessionId || trace.id;
+  const displayTitle = trace.title?.trim() || "";
+  const latestPrompt = trace.latestUserPrompt?.trim() || "";
+  const lastAction = trace.lastAction?.trim() || "";
+  const showLastAction = Boolean(lastAction && (activityStatus !== "idle" || latestPrompt));
+  const showCurrentFocus = Boolean(latestPrompt || showLastAction);
+  const projectName = trace.projectName?.trim() || "";
+  const sessionName = displayTitle || rawSessionId;
+  const sessionNameTooltip = displayTitle
+    ? [
+        displayTitle,
+        latestPrompt ? `Latest: ${latestPrompt}` : "",
+        lastAction ? `Last action: ${lastAction}` : "",
+        trace.cwd || projectName,
+        rawSessionId,
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : rawSessionId;
+  const shortSessionId =
+    rawSessionId && !rawSessionId.includes("/") && !rawSessionId.includes("\\")
+      ? rawSessionId.length > 10
+        ? rawSessionId.slice(0, 8)
+        : rawSessionId
+      : "";
+  const tailPath = pathTail(trace.path);
+  const compactPathLabel =
+    tailPath === "transcript.jsonl" && shortSessionId
+      ? `${shortSessionId}/${tailPath}`
+      : displayTitle && shortSessionId && !tailPath.includes(shortSessionId)
+        ? `${shortSessionId} · ${tailPath}`
+        : tailPath;
   const startMs = trace.firstEventTs ?? null;
-  const updatedMs = Math.max(trace.lastEventTs ?? 0, trace.mtimeMs);
+  const updatedMs =
+    typeof trace.lastEventTs === "number" && Number.isFinite(trace.lastEventTs) && trace.lastEventTs > 0
+      ? trace.lastEventTs
+      : trace.mtimeMs;
   const lastEventAge = formatCompactAge(trace.lastEventTs ?? null, nowMs);
   const statusClass =
     activityStatus === "waiting_input"
@@ -459,7 +485,15 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
   const activityHoverSections = buildActivityHoverSections(trace, activitySparkline, fmtTime);
   const compositionPie = buildCompositionPie(trace);
   const compositionTooltip = describeCompositionTooltip(compositionPie);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const compactCost =
+    typeof trace.costEstimateUsd === "number" && Number.isFinite(trace.costEstimateUsd) && trace.costEstimateUsd > 0
+      ? formatUsdCompact(trace.costEstimateUsd)
+      : "";
+  const ctxPct =
+    typeof trace.contextWindowPct === "number" && Number.isFinite(trace.contextWindowPct)
+      ? Math.max(0, Math.min(100, trace.contextWindowPct))
+      : null;
+  const ctxTone = ctxPct != null ? (ctxPct >= 90 ? "ctx-high" : ctxPct >= 75 ? "ctx-warn" : "") : "";
   const pulseRafRef = useRef<number | null>(null);
   const pulseClearTimerRef = useRef<number | null>(null);
   const latestPulseSeqRef = useRef(0);
@@ -522,9 +556,24 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
     >
       <div className={`trace-row-inner ${isPulseActive ? "pulse" : ""}`}>
         <div className="trace-topline">
-          <span className="trace-session-name mono" title={sessionName}>
-            {sessionName}
-          </span>
+          <div className="trace-title-group">
+            {projectName && (
+              <button
+                type="button"
+                className="trace-project-pill mono"
+                title={trace.cwd ? `Filter by project: ${trace.cwd}` : `Filter by project: ${projectName}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onFilterProject?.(projectName);
+                }}
+              >
+                {projectName}
+              </button>
+            )}
+            <span className={`trace-session-name ${displayTitle ? "is-titled" : "mono"}`} title={sessionNameTooltip}>
+              {sessionName}
+            </span>
+          </div>
           <div className="trace-topline-right">
             {activityStatus === "running" && (
               <span className="trace-running-indicator" role="img" aria-label="Session active" title="Session active">
@@ -577,6 +626,24 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
             <span className="trace-agent-chip mono">{trace.agent}</span>
           </div>
         </div>
+        {showCurrentFocus && (
+          <div className="trace-current-focus">
+            {latestPrompt && (
+              <span className="trace-focus-prompt" title={`Latest prompt: ${latestPrompt}`}>
+                <span className="trace-focus-arrow" aria-hidden="true">↳</span>
+                <span className="trace-focus-text">{latestPrompt}</span>
+              </span>
+            )}
+            {showLastAction && (
+              <span
+                className={`trace-focus-action mono ${activityStatus === "running" ? "is-running" : ""}`}
+                title={`Latest tool action: ${lastAction}`}
+              >
+                {lastAction}
+              </span>
+            )}
+          </div>
+        )}
         <div className="trace-time-grid mono">
           <span className="trace-time-label">updated</span>
           <span className="trace-time-value">{fmtTime(updatedMs)}</span>
@@ -675,7 +742,7 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
               path
             </button>
             <span className={`trace-path-text mono ${isPathExpanded ? "expanded" : ""}`} title={trace.path}>
-              {isPathExpanded ? trace.path : pathTail(trace.path)}
+              {isPathExpanded ? trace.path : compactPathLabel}
             </span>
             {isPathExpanded && (
               <button
@@ -695,6 +762,20 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
               </button>
             )}
           </div>
+          {(compactCost || ctxPct != null) && (
+            <span className="trace-row-vitals mono">
+              {compactCost && (
+                <span className="trace-row-cost" title={`Estimated cost: ${formatUsd(trace.costEstimateUsd)}`}>
+                  {compactCost}
+                </span>
+              )}
+              {ctxPct != null && (
+                <span className={`trace-row-ctx ${ctxTone}`} title={`Context window occupancy: ${ctxPct.toFixed(1)}%`}>
+                  {`${Math.round(ctxPct)}% ctx`}
+                </span>
+              )}
+            </span>
+          )}
           <span className="trace-agent-icon-wrap">
             {traceIcon ? (
               <img className="trace-agent-icon" src={traceIcon} alt={`${trace.agent} icon`} loading="lazy" />
@@ -705,49 +786,6 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
             )}
           </span>
         </div>
-        <div
-          className="trace-input-row"
-          onClick={(event) => {
-            event.stopPropagation();
-          }}
-        >
-          <input
-            ref={inputRef}
-            type="text"
-            className="trace-input-field mono"
-            value={inputValue}
-            placeholder="Continue"
-            aria-label="Send input to session"
-            title="Send input to session"
-            disabled={isSendingInput}
-            onChange={(event) => onInputChange(trace.id, event.target.value)}
-            onClick={(event) => event.stopPropagation()}
-            onKeyDown={(event) => {
-              event.stopPropagation();
-              if (event.key !== "Enter") return;
-              event.preventDefault();
-              onInputSubmit(trace.id, event.currentTarget.value);
-            }}
-          />
-          <button
-            type="button"
-            className={`trace-input-send-button mono ${isSendingInput ? "pending" : ""}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              onInputSubmit(trace.id, inputRef.current?.value ?? inputValue);
-            }}
-            aria-label={isSendingInput ? "Sending session input" : "Send session input"}
-            title={isSendingInput ? "Sending session input..." : "Send session input"}
-            disabled={isSendingInput}
-          >
-            {isSendingInput ? "..." : "send"}
-          </button>
-        </div>
-        {inputError && (
-          <div className="trace-input-error mono" role="status">
-            {inputError}
-          </div>
-        )}
         {openError && (
           <div className="trace-open-error mono" role="status">
             {openError}
@@ -762,3 +800,32 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
     </div>
   );
 }
+
+function areSessionTraceRowPropsEqual(prev: SessionTraceRowProps, next: SessionTraceRowProps): boolean {
+  if (
+    prev.trace !== next.trace ||
+    prev.activityStatus !== next.activityStatus ||
+    prev.isActive !== next.isActive ||
+    prev.isPathExpanded !== next.isPathExpanded ||
+    prev.isEntering !== next.isEntering ||
+    prev.isOpening !== next.isOpening ||
+    prev.isStopping !== next.isStopping ||
+    prev.openError !== next.openError ||
+    prev.stopError !== next.stopError ||
+    prev.pulseSeq !== next.pulseSeq ||
+    prev.onSelect !== next.onSelect ||
+    prev.onOpen !== next.onOpen ||
+    prev.onTogglePath !== next.onTogglePath ||
+    prev.onStop !== next.onStop ||
+    prev.onFilterProject !== next.onFilterProject ||
+    prev.rowRef !== next.rowRef ||
+    prev.fmtTime !== next.fmtTime
+  ) {
+    return false;
+  }
+  const prevAge = formatCompactAge(prev.trace.lastEventTs ?? null, prev.nowMs);
+  const nextAge = formatCompactAge(next.trace.lastEventTs ?? null, next.nowMs);
+  return prevAge?.short === nextAge?.short && prevAge?.long === nextAge?.long;
+}
+
+export const SessionTraceRow = memo(SessionTraceRowComponent, areSessionTraceRowPropsEqual);

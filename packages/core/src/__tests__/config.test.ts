@@ -29,7 +29,7 @@ describe("config", () => {
     expect(config.models.defaultContextWindowTokens).toBeGreaterThan(0);
     expect(config.models.contextWindows.some((entry) => entry.model === "gpt-5.2-codex")).toBe(true);
     expect(config.activityHeatmap.metric).toBe("sessions");
-    expect(config.activityHeatmap.color).toBe("#dc2626");
+    expect(config.activityHeatmap.color).toBe("#16a34a");
     expect(
       config.models.contextWindows.some(
         (entry) => entry.model === "gpt-5.2-codex" && entry.contextWindowTokens === 400_000,
@@ -81,7 +81,6 @@ describe("config", () => {
     const defaultEnabledSources = [
       "codex_home",
       "claude_projects",
-      "claude_history",
       "cursor_agent_transcripts",
       "opencode_storage_session",
       "gemini_tmp",
@@ -92,6 +91,7 @@ describe("config", () => {
     for (const sourceName of defaultEnabledSources) {
       expect(config.sources[sourceName]?.enabled).toBe(true);
     }
+    expect(config.sources.claude_history?.enabled).toBe(false);
     expect(config.sources.claude_projects?.excludeGlobs).toContain("**/subagents/agent-acompact-*.jsonl");
   });
 
@@ -395,7 +395,7 @@ maxResidentEventsPerWarmTrace = 20
     });
 
     expect(config.activityHeatmap.metric).toBe("sessions");
-    expect(config.activityHeatmap.color).toBe("#dc2626");
+    expect(config.activityHeatmap.color).toBe("#16a34a");
   });
 
   it("merges analysis config with sanitized values", () => {

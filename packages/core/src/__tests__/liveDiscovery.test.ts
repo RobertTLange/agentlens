@@ -251,19 +251,20 @@ describe("trace watcher", () => {
     try {
       expect(watchedRootsHistory[0]).toEqual([path.resolve(sakanaHome)]);
 
-      const sessionId = "1797326700000-aabbccdd";
+      const baseTs = Date.now() - 1_000;
+      const sessionId = `${baseTs}-aabbccdd`;
       const sessionDir = path.join(project, ".sakana", "sessions");
       const transcriptPath = path.join(sessionDir, `${sessionId}.jsonl`);
       await mkdir(sessionDir, { recursive: true });
       await writeFile(
         transcriptPath,
-        `${JSON.stringify({ type: "message", ts: 1_797_326_700_000, role: "user", content: "hello sakana" })}\n`,
+        `${JSON.stringify({ type: "message", ts: baseTs, role: "user", content: "hello sakana" })}\n`,
         "utf8",
       );
       db.prepare(
         `INSERT INTO sessions (id, project, ui_kind, title, name, model, reasoning_effort, turns, created_at, updated_at)
-         VALUES (?, ?, 'cli', 'hello sakana', 'Live Test', 'fugu-max', 'high', 1, 1797326700000, 1797326700000)`,
-      ).run(sessionId, project);
+         VALUES (?, ?, 'cli', 'hello sakana', 'Live Test', 'fugu-max', 'high', 1, ?, ?)`,
+      ).run(sessionId, project, baseTs, baseTs);
 
       watcherRef.emit?.(path.join(sakanaHome, "sessions.db-wal"));
 
@@ -280,7 +281,7 @@ describe("trace watcher", () => {
         [
           JSON.stringify({
             type: "message",
-            ts: 1_797_326_700_300,
+            ts: baseTs + 300,
             role: "assistant",
             content: "Checking file",
             tool_calls: [{ id: "call_read_1", type: "function", function: { name: "read_file", arguments: '{"path":"a.txt"}' } }],
@@ -303,11 +304,11 @@ describe("trace watcher", () => {
       await appendFile(
         transcriptPath,
         [
-          JSON.stringify({ type: "message", ts: 1_797_326_700_400, role: "tool", tool_call_id: "call_read_1", content: "ok", exit_code: 0 }),
-          JSON.stringify({ type: "message", ts: 1_797_326_700_500, role: "assistant", content: "pong" }),
+          JSON.stringify({ type: "message", ts: baseTs + 400, role: "tool", tool_call_id: "call_read_1", content: "ok", exit_code: 0 }),
+          JSON.stringify({ type: "message", ts: baseTs + 500, role: "assistant", content: "pong" }),
           JSON.stringify({
             type: "token_usage",
-            ts: 1_797_326_700_600,
+            ts: baseTs + 600,
             context_tokens: 1000,
             context_window: 1_000_000,
             total_input_tokens: 1000,

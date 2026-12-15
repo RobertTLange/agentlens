@@ -130,3 +130,11 @@ export function formatUsd(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "N/A";
   return `$${value.toFixed(4)}`;
 }
+
+export function formatUsdCompact(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "";
+  if (value === 0) return "$0.00";
+  if (Math.abs(value) < 0.01) return `$${value.toFixed(4)}`;
+  if (Math.abs(value) < 1) return `$${value.toFixed(3)}`;
+  return `$${value.toFixed(2)}`;
+}
