@@ -119,15 +119,50 @@ describe("trace tree", () => {
     expect(buildTraceTree([call, user, child, nested])[0]?.children.map(node => node.event.eventId)).toEqual(["child", "nested"]);
   });
 
-  it("keeps missing, forward, self, and cross-trace parents safe and preserves all events", () => {
+  it("groups Sakana steps around trailing token_usage checkpoints like Codex", () => {
+    const modelUsage = { agent: "sakana" as const, model: "fugu-ultra", inputTokens: 200, cachedInputTokens: 150, outputTokens: 30, totalTokens: 230, costUsd: null };
+    const rows = [
+      event("user", 1, { eventKind: "user" }),
+      event("call", 2, { eventKind: "tool_use", toolCallId: "s1" }),
+      event("output", 3, { eventKind: "tool_result", toolCallId: "s1" }),
+      event("usage-one", 4, { eventKind: "meta", rawType: "token_usage", modelUsage, consumedTokens: 230 }),
+    ];
+    const tree = buildAgentLoopTree(rows);
+    expect(tree[0]?.children.map(node => [node.event.eventId, node.loopNumber])).toEqual([["usage-one", 1]]);
+    expect(tree[0]?.children[0]?.children[0]?.event.eventId).toBe("call");
+    expect(tree[0]?.children[0]?.children[0]?.children[0]?.event.eventId).toBe("output");
+  });
+
+  it("nests Antigravity and Claude events with raw provider parentEventId under their user turn and tool calls", () => {
+    const modelUsage = { agent: "antigravity" as const, model: "gemini-4-neon-high", inputTokens: 100, cachedInputTokens: 90, outputTokens: 20, totalTokens: 120, costUsd: 0.01 };
+    const rows = [
+      event("trace:1:0", 1, { eventKind: "user", parentEventId: "raw-row-1" }),
+      event("trace:2:100", 2, { eventKind: "tool_use", toolCallId: "call-1", parentEventId: "raw-row-2", modelUsage, consumedTokens: 120 }),
+      event("trace:3:500", 3, { eventKind: "tool_result", toolCallId: "call-1", parentEventId: "raw-row-3" }),
+      event("trace:4:600", 4, { eventKind: "assistant", parentEventId: "raw-row-4", modelUsage, consumedTokens: 120 }),
+    ];
+    const tree = buildAgentLoopTree(rows);
+    expect(tree).toHaveLength(1);
+    expect(tree[0]?.event.eventId).toBe("trace:1:0");
+    expect(tree[0]?.children.map(node => [node.event.eventId, node.loopNumber])).toEqual([
+      ["trace:2:100", 1],
+      ["trace:4:600", 2],
+    ]);
+    expect(tree[0]?.children[0]?.children[0]?.event.eventId).toBe("trace:3:500");
+  });
+
+  it("keeps forward, self, duplicate, and cross-trace parents safe while preserving all events", () => {
     const rows = [
       event("user", 1, { eventKind: "user" }),
       event("missing", 2, { parentEventId: "absent" }),
       event("forward", 3, { parentEventId: "self" }),
       event("self", 4, { parentEventId: "self" }),
+      event("self", 4, { parentEventId: "self" }),
       event("other", 5, { traceId: "other", parentEventId: "user" }),
     ];
-    expect(buildTraceTree(rows).map(node => node.event.eventId)).toEqual(rows.map(row => row.eventId));
+    const roots = buildTraceTree(rows);
+    expect(roots.map(node => node.event.eventId)).toEqual(["user", "forward", "self", "other"]);
+    expect(roots[0]?.children.map(node => node.event.eventId)).toEqual(["missing"]);
   });
 
   it("does not attach ambiguous tool IDs to an arbitrary call", () => {

@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { EventKind, NormalizedEvent } from "@agentlens/contracts";
-import { buildAgentLoopTree, traceTreeMeasurements, type TraceTreeNode } from "./trace-tree-model.js";
+import { buildAgentLoopTree, traceTreeMeasurements, type TraceTreeMeasurement, type TraceTreeNode } from "./trace-tree-model.js";
 import type { TimelineSortDirection } from "./view-model.js";
 
 interface TraceTreeProps {
   headerActions?: ReactNode;
   events: NormalizedEvent[];
-  measurementEvents: NormalizedEvent[];
+  measurementEvents?: NormalizedEvent[];
+  measurements?: Map<string, TraceTreeMeasurement>;
   selectedEventId: string;
   onSelectEvent: (eventId: string) => void;
 }
@@ -24,22 +25,71 @@ const EVENT_ICONS: Record<EventKind | "model", string> = {
 };
 
 const ROW_STEP = 160;
+const EXPAND_ALL_MAX_ROWS = 640;
 
-export function TraceTree({ headerActions, events, measurementEvents, selectedEventId, onSelectEvent }: TraceTreeProps): JSX.Element {
+function filterTreeIteratively(tree: TraceTreeNode[], term: string): TraceTreeNode[] {
+  const ordered: TraceTreeNode[] = [];
+  const stack: TraceTreeNode[] = [...tree];
+  while (stack.length) {
+    const node = stack.pop()!;
+    ordered.push(node);
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      stack.push(node.children[i]!);
+    }
+  }
+  const filteredByNode = new Map<TraceTreeNode, TraceTreeNode | null>();
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const node = ordered[i]!;
+    const event = node.event;
+    const keptChildren: TraceTreeNode[] = [];
+    for (const child of node.children) {
+      const kept = filteredByNode.get(child);
+      if (kept) keptChildren.push(kept);
+    }
+    const text = [
+      event.preview,
+      event.searchText,
+      event.eventKind,
+      event.toolName,
+      event.toolType,
+      event.toolArgsText,
+      event.toolResultText,
+      event.modelUsage?.model,
+      event.modelUsage ? `model call loop ${node.loopNumber ?? ""}` : "",
+      `#${event.index}`,
+    ]
+      .join(" ")
+      .toLowerCase();
+    filteredByNode.set(node, text.includes(term) || keptChildren.length ? { ...node, children: keptChildren } : null);
+  }
+  const result: TraceTreeNode[] = [];
+  for (const root of tree) {
+    const kept = filteredByNode.get(root);
+    if (kept) result.push(kept);
+  }
+  return result;
+}
+
+export function TraceTree({
+  headerActions,
+  events,
+  measurementEvents,
+  measurements: providedMeasurements,
+  selectedEventId,
+  onSelectEvent,
+}: TraceTreeProps): JSX.Element {
   const [query, setQuery] = useState("");
+  const tree = useMemo(() => buildAgentLoopTree(events), [events]);
   const roots = useMemo(() => {
-    const tree = buildAgentLoopTree(events);
     const term = query.trim().toLowerCase();
     if (!term) return tree;
-    const filter = (nodes: TraceTreeNode[]): TraceTreeNode[] => nodes.flatMap(node => {
-      const event = node.event;
-      const text = [event.preview, event.searchText, event.eventKind, event.toolName, event.toolType, event.toolArgsText, event.toolResultText, event.modelUsage?.model, event.modelUsage ? `model call loop ${node.loopNumber ?? ""}` : "", `#${event.index}`].join(" ").toLowerCase();
-      const children = filter(node.children);
-      return text.includes(term) || children.length ? [{ ...node, children }] : [];
-    });
-    return filter(tree);
-  }, [events, query]);
-  const measurements = useMemo(() => traceTreeMeasurements(buildAgentLoopTree(measurementEvents)), [measurementEvents]);
+    return filterTreeIteratively(tree, term);
+  }, [tree, query]);
+  const computedMeasurements = useMemo(
+    () => (providedMeasurements ? null : traceTreeMeasurements(buildAgentLoopTree(measurementEvents ?? events))),
+    [providedMeasurements, measurementEvents, events],
+  );
+  const measurements = providedMeasurements ?? computedMeasurements!;
   const preferredGroup = useMemo(() => {
     for (const root of roots) {
       const pending = [root];
@@ -53,8 +103,9 @@ export function TraceTree({ headerActions, events, measurementEvents, selectedEv
   }, [roots, selectedEventId]);
   const [openGroupId, setOpenGroupId] = useState<string | null | undefined>(undefined);
   const openGroup = openGroupId === undefined ? preferredGroup : openGroupId;
-  const isCollapsed = (node: TraceTreeNode): boolean => collapsed.has(node.event.eventId) || (roots.includes(node) && node.children.length > 0 && node.event.eventId !== openGroup);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const isCollapsed = (node: TraceTreeNode, depth: number): boolean =>
+    collapsed.has(node.event.eventId) || (depth === 0 && node.children.length > 0 && node.event.eventId !== openGroup);
   const branchIds = useMemo(() => {
     const ids: string[] = [];
     const pending = roots.filter(root => root.event.eventId === (openGroup || preferredGroup));
@@ -77,7 +128,7 @@ export function TraceTree({ headerActions, events, measurementEvents, selectedEv
     while (pending.length && result.length <= limit) {
       const row = pending.pop()!;
       result.push(row);
-      if (!isCollapsed(row.node)) {
+      if (!isCollapsed(row.node, row.depth)) {
         for (let i = 0; i < row.node.children.length; i++) {
           const index = sortDirection === "latest-first" ? i : row.node.children.length - 1 - i;
           pending.push({ node: row.node.children[index]!, depth: row.depth + 1 });
@@ -96,7 +147,7 @@ export function TraceTree({ headerActions, events, measurementEvents, selectedEv
             <button type="button" className="sort-toggle sort-icon" title={branchAction} aria-label={branchAction} disabled={!branchIds.length} onClick={() => {
               setOpenGroupId(expandAll ? openGroup || preferredGroup : null);
               setCollapsed(expandAll ? new Set() : new Set(branchIds));
-              setLimit(expandAll ? Math.max(ROW_STEP, events.length) : ROW_STEP);
+              setLimit(expandAll ? Math.min(Math.max(ROW_STEP, events.length), EXPAND_ALL_MAX_ROWS) : ROW_STEP);
               if (!expandAll && scrollRef.current) scrollRef.current.scrollTop = 0;
             }}><svg viewBox="0 0 14 14" aria-hidden="true">{expandAll ? <path strokeWidth="1.25" d="M5.5 5.5 1 1m0 3V1h3m4.5 4.5L13 1m-3 0h3v3M5.5 8.5 1 13m0-3v3h3m4.5-4.5L13 13m-3 0h3v-3" /> : <path fill="currentColor" stroke="none" fillRule="evenodd" clipRule="evenodd" d="M13.4419 0.558058c0.2441 0.244078 0.2441 0.639802 0 0.883882L10.0089 4.875H12.5c0.3452 0 0.625 0.27982 0.625 0.625s-0.2798 0.625 -0.625 0.625h-4c-0.08474 0 -0.16555 -0.01687 -0.23924 -0.04742 -0.07372 -0.0305 -0.14278 -0.07572 -0.2027 -0.13564C7.93602 5.8199 7.875 5.65995 7.875 5.5v-4c0 -0.34518 0.27982 -0.625 0.625 -0.625s0.625 0.27982 0.625 0.625v2.49112L12.5581 0.558058c0.244 -0.244077 0.6398 -0.244077 0.8838 0ZM6.07758 8.26076c-0.03026 -0.07313 -0.075 -0.14168 -0.13421 -0.20127l-0.00143 -0.00143 -0.00143 -0.00143C5.82752 7.94437 5.67186 7.875 5.5 7.875h-4c-0.34518 0 -0.625 0.27982 -0.625 0.625s0.27982 0.625 0.625 0.625h2.49112L0.558058 12.5581c-0.244077 0.244 -0.244077 0.6398 0 0.8838 0.244078 0.2441 0.639802 0.2441 0.883882 0l3.43306 -3.433V12.5c0 0.3452 0.27982 0.625 0.625 0.625s0.625 -0.2798 0.625 -0.625v-4c0 -0.08474 -0.01687 -0.16555 -0.04742 -0.23924Zm3.93132 0.86424H12.5c0.3452 0 0.625 -0.27982 0.625 -0.625s-0.2798 -0.625 -0.625 -0.625h-4c-0.34518 0 -0.625 0.27982 -0.625 0.625v4c0 0.3452 0.27982 0.625 0.625 0.625s0.625 -0.2798 0.625 -0.625v-2.4911l3.4331 3.433c0.244 0.2441 0.6398 0.2441 0.8838 0 0.2441 -0.244 0.2441 -0.6398 0 -0.8838l-3.433 -3.4331ZM0.558058 0.558058c0.244078 -0.244077 0.639802 -0.244077 0.883882 0L4.875 3.99112V1.5c0 -0.34518 0.27982 -0.625 0.625 -0.625s0.625 0.27982 0.625 0.625v4c0 0.08474 -0.01687 0.16555 -0.04742 0.23924 -0.0305 0.07372 -0.07572 0.14278 -0.13564 0.2027 -0.12204 0.12204 -0.28199 0.18306 -0.44194 0.18306h-4c-0.34518 0 -0.625 -0.27982 -0.625 -0.625s0.27982 -0.625 0.625 -0.625h2.49112L0.558058 1.44194c-0.244077 -0.24408 -0.244077 -0.639804 0 -0.883882Z" />}</svg></button>
             <button type="button" className="sort-toggle sort-icon" title={`Order: ${sortDirection === "latest-first" ? "latest to first" : "first to latest"}. Click to reverse.`} aria-label={`Trace tree order: ${sortDirection === "latest-first" ? "latest to first" : "first to latest"}`} onClick={() => {
@@ -131,7 +182,7 @@ export function TraceTree({ headerActions, events, measurementEvents, selectedEv
                   });
                 }}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg></button>
               ) : <span className="trace-tree-leaf" aria-hidden="true">·</span>}
-              <button type="button" className="trace-tree-event" aria-label={`Inspect event #${event.index} ${event.eventKind}: ${event.preview}`} aria-current={event.eventId === selectedEventId ? "true" : undefined} onClick={() => onSelectEvent(event.eventId)} title={`#${event.index} · ${event.eventKind} · level ${depth + 1}\n${event.preview}`}>
+              <button type="button" className="trace-tree-event" aria-label={`Inspect event #${event.index} ${event.eventKind}: ${event.modelUsage && event.eventKind === "meta" ? "Model call usage" : event.preview}`} aria-current={event.eventId === selectedEventId ? "true" : undefined} onClick={() => onSelectEvent(event.eventId)} title={`#${event.index} · ${event.eventKind} · level ${depth + 1}\n${event.modelUsage && event.eventKind === "meta" ? "Model call usage" : event.preview}`}>
                 <svg className={`trace-tree-type-icon type-${event.modelUsage ? "model" : event.eventKind}`} data-event-type={event.modelUsage ? "model" : event.eventKind} data-event-kind={event.eventKind} viewBox="0 0 24 24" aria-hidden="true"><path d={EVENT_ICONS[event.modelUsage ? "model" : event.eventKind]} /></svg>
                 <span className="trace-tree-copy">
                   <span className="trace-tree-preview">{event.modelUsage ? `${loopNumber ? `Loop ${loopNumber} · ` : ""}Model call` : event.eventKind === "tool_use" ? event.toolName || event.toolType || "Tool call" : event.eventKind === "tool_result" ? "Tool output" : event.eventKind === "reasoning" ? "Reasoning" : event.preview && event.preview !== "[]" ? event.preview : event.eventKind}</span>

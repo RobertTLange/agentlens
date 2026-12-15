@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { NormalizedEvent } from "@agentlens/contracts";
 import { inspectorEventText } from "./inspector-view-model.js";
 
@@ -13,7 +13,8 @@ interface InspectorEventContentProps {
 
 function ReadableSection({ title, event }: { title: string; event: NormalizedEvent }): JSX.Element {
   const [copyStatus, setCopyStatus] = useState("");
-  const text = inspectorEventText(event);
+  const text = useMemo(() => inspectorEventText(event), [event]);
+  const rawJson = useMemo(() => JSON.stringify(event.raw, null, 2), [event.raw]);
   return (
     <section className="event-readable-section">
       <div className="event-readable-head">
@@ -31,7 +32,7 @@ function ReadableSection({ title, event }: { title: string; event: NormalizedEve
       <pre className={`event-readable-text ${event.eventKind === "tool_use" || event.eventKind === "tool_result" ? "event-code-text" : ""}`}>{text || "No readable content recorded"}</pre>
       <details className="event-raw-details">
         <summary>View raw JSON · #{event.index}</summary>
-        <pre className="event-raw-json">{JSON.stringify(event.raw, null, 2)}</pre>
+        <pre className="event-raw-json">{rawJson}</pre>
       </details>
     </section>
   );

@@ -17,7 +17,7 @@ export function buildAgentLoopTree(events: NormalizedEvent[]): TraceTreeNode[] {
     for (const node of nodes) {
       if (node.event.modelUsage) {
         const loop = { ...node, children: [...node.children], loopNumber: ++number };
-        if (node.event.modelUsage.agent === "codex") {
+        if (node.event.modelUsage.agent === "codex" || node.event.modelUsage.agent === "sakana") {
           loop.children.unshift(...pending);
           pending = [];
           active = undefined;
@@ -106,7 +106,14 @@ export function traceTreeMeasurements(roots: TraceTreeNode[]): Map<string, Trace
 }
 
 export function buildTraceTree(events: NormalizedEvent[]): TraceTreeNode[] {
-  const ordered = [...events].sort((a, b) => a.index - b.index);
+  const seenIds = new Set<string>();
+  const ordered = [...events]
+    .sort((a, b) => a.index - b.index)
+    .filter((event) => {
+      if (seenIds.has(event.eventId)) return false;
+      seenIds.add(event.eventId);
+      return true;
+    });
   const nodes = new Map(ordered.map((event) => [event.eventId, { event, children: [] } as TraceTreeNode]));
   const resultParents = new Map<string, string>();
   for (const { call, result } of groupInspectorEvents(ordered)) {
@@ -123,14 +130,26 @@ export function buildTraceTree(events: NormalizedEvent[]): TraceTreeNode[] {
   let turn: TraceTreeNode | undefined;
   for (const event of ordered) {
     const node = nodes.get(event.eventId)!;
-    const parentId = event.parentEventId || resultParents.get(event.eventId);
-    const hasRecordedParent = !!event.parentEventId || !!event.parentToolUseId;
-    const parent = parentId ? nodes.get(parentId) : event.parentToolUseId
-      ? toolParents.get(JSON.stringify([event.traceId, event.parentToolUseId])) : undefined;
-    // Only earlier parents form safe branches; missing or cyclic links stay at the root.
-    if (parent && parent.event.traceId === event.traceId && parent.event.index < event.index) {
+    const matchedResultParentId = event.eventKind === "tool_result" ? resultParents.get(event.eventId) : undefined;
+    const explicitParentNode = event.parentEventId ? nodes.get(event.parentEventId) : undefined;
+    const toolParentNode = event.parentToolUseId
+      ? toolParents.get(JSON.stringify([event.traceId, event.parentToolUseId]))
+      : undefined;
+    const parent =
+      (matchedResultParentId ? nodes.get(matchedResultParentId) : undefined) ??
+      explicitParentNode ??
+      toolParentNode ??
+      undefined;
+    // Only treat a recorded parent as blocking turn-grouping when it resolves to an invalid
+    // (forward/self/cross-trace) node or an explicit parentToolUseId cannot be uniquely resolved.
+    // Unresolved provider parentEventId values (Antigravity rowId, Claude parentUuid, etc.)
+    // fall back to chronological user-turn grouping.
+    const hasUnattachableRecordedParent =
+      (explicitParentNode !== undefined && !(explicitParentNode.event.traceId === event.traceId && explicitParentNode.event.index < event.index)) ||
+      (Boolean(event.parentToolUseId) && !toolParentNode);
+    if (parent && parent !== node && parent.event.traceId === event.traceId && parent.event.index < event.index) {
       parent.children.push(node);
-    } else if (!hasRecordedParent && event.eventKind !== "user" && turn?.event.traceId === event.traceId) {
+    } else if (!hasUnattachableRecordedParent && event.eventKind !== "user" && turn && turn !== node && turn.event.traceId === event.traceId) {
       turn.children.push(node);
     } else {
       roots.push(node);

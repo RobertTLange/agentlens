@@ -4710,7 +4710,7 @@ describe("App sessions list live motion", () => {
     expect(detailScroller.scrollTop).toBe(120);
     fireEvent.click(view.getByRole("button", { name: "Go to latest" }));
     await waitFor(() => expect(document.querySelector(".inspector-step-meta")?.textContent).toContain("#5"));
-    expect(view.getByRole("button", { name: "Usage" }).getAttribute("aria-pressed")).toBe("true");
+    expect(view.getByRole("button", { name: "Preview" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("keeps live following enabled after opening and closing the inspector", async () => {

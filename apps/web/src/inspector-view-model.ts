@@ -69,10 +69,18 @@ function readableInput(value: unknown): string {
 }
 
 export function inspectorEventText(event: NormalizedEvent): string {
-  if (event.modelUsage && event.preview === "Model call usage") return JSON.stringify(event.modelUsage, null, 2);
-  const payload = record(event.raw.payload);
-  const message = record(event.raw.message);
-  const content = message.content ?? event.raw.content;
+  const textBlocks = Array.isArray(event.textBlocks) ? event.textBlocks : [];
+  if (
+    event.modelUsage &&
+    (event.preview === "Model call usage" ||
+      (event.eventKind === "meta" && textBlocks.length === 0 && !event.toolArgsText && !event.toolResultText))
+  ) {
+    return JSON.stringify(event.modelUsage, null, 2);
+  }
+  const raw = record(event.raw);
+  const payload = record(raw.payload);
+  const message = record(raw.message);
+  const content = message.content ?? raw.content;
   const callId = event.toolCallId || event.toolUseId;
   const block = Array.isArray(content)
     ? content.find((item) => {
@@ -81,8 +89,8 @@ export function inspectorEventText(event: NormalizedEvent): string {
     })
     : undefined;
   const tool = record(block);
-  const item = record(event.raw.item);
-  const state = record(record(event.raw.part).state);
+  const item = record(raw.item);
+  const state = record(record(raw.part).state);
   if (event.eventKind === "tool_use") {
     return readableInput(tool.input ?? tool.arguments ?? payload.arguments ?? payload.input ?? state.input ?? item.command ?? event.toolArgsText);
   }
@@ -91,8 +99,8 @@ export function inspectorEventText(event: NormalizedEvent): string {
   }
   if (event.eventKind === "reasoning") {
     // Encrypted reasoning is not readable content; only render supplied summaries.
-    const text = readableValue(payload.summary ?? event.textBlocks);
+    const text = readableValue(payload.summary ?? textBlocks);
     return text && text !== "[]" ? text : "Reasoning text unavailable";
   }
-  return readableValue(event.textBlocks.length ? event.textBlocks : payload.content ?? message.content ?? event.raw.content) || event.preview;
+  return readableValue(textBlocks.length ? textBlocks : payload.content ?? message.content ?? raw.content) || event.preview;
 }

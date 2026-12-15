@@ -52,4 +52,21 @@ describe("readable inspector content", () => {
     expect(inspectorEventText(event({eventKind:"reasoning",textBlocks:["[]"],raw:{payload:{encrypted_content:"encrypted",summary:[]}}}))).toBe("Reasoning text unavailable");
     expect(inspectorEventText(event({eventKind:"reasoning",raw:{payload:{summary:[{type:"summary_text",text:"Recorded summary"}]}}}))).toBe("Recorded summary");
   });
+
+  it("handles null raw and undefined textBlocks safely and preserves real assistant text with modelUsage", () => {
+    const malformed = {
+      ...event({ eventKind: "assistant", preview: "Fallback preview" }),
+      raw: null as unknown as Record<string, unknown>,
+      textBlocks: undefined as unknown as string[],
+    };
+    expect(inspectorEventText(malformed)).toBe("Fallback preview");
+
+    const assistantWithUsage = event({
+      eventKind: "assistant",
+      preview: "Actual reply",
+      textBlocks: ["Actual reply body"],
+      modelUsage: { agent: "claude", model: "claude-opus-4-6", inputTokens: 100, cachedInputTokens: 0, outputTokens: 20, totalTokens: 120, costUsd: 0.01 },
+    });
+    expect(inspectorEventText(assistantWithUsage)).toBe("Actual reply body");
+  });
 });

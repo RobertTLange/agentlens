@@ -13,4 +13,25 @@ describe("data table", () => {
     ]);
     expect(dataTableRows("root text")).toEqual([{ field: "$", value: "root text" }]);
   });
+
+  it("caps depth, guards circular references, and truncates huge objects", () => {
+    const cyclic: Record<string, unknown> = { name: "root" };
+    cyclic.self = cyclic;
+    expect(dataTableRows(cyclic)).toEqual([
+      { field: "$.name", value: "root" },
+      { field: "$.self", value: "[Circular]" },
+    ]);
+
+    let deep: Record<string, unknown> = { leaf: "ok" };
+    for (let i = 0; i < 20; i++) deep = { nested: deep };
+    const deepRows = dataTableRows(deep);
+    expect(deepRows).toHaveLength(1);
+    expect(deepRows[0]?.field.split(".").length).toBe(17);
+
+    const wide: Record<string, number> = {};
+    for (let i = 0; i < 600; i++) wide[`k${i}`] = i;
+    const wideRows = dataTableRows(wide);
+    expect(wideRows).toHaveLength(501);
+    expect(wideRows[500]?.value).toContain("truncated");
+  });
 });

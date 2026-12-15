@@ -1,9 +1,26 @@
 import { dataTableRows } from "./data-table.js";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { NormalizedEvent } from "@agentlens/contracts";
 import { InspectorEventContent } from "./InspectorEventContent.js";
 import type { InspectorEventGroup } from "./inspector-view-model.js";
 import type { TraceTreeMeasurement, TraceGroupUsage } from "./trace-tree-model.js";
+
+function isSyntheticUsageEvent(event: NormalizedEvent): boolean {
+  if (!event.modelUsage) return false;
+  const hasText = Array.isArray(event.textBlocks) && event.textBlocks.some((block) => block.trim().length > 0);
+  const hasTool = Boolean(event.toolName || event.toolCallId || event.toolUseId || event.toolArgsText || event.toolResultText);
+  if (hasText || hasTool) return false;
+  return (
+    event.eventKind === "meta" ||
+    event.preview === "Model call usage" ||
+    event.rawType === "token_count" ||
+    event.rawType === "token_usage"
+  );
+}
+
+function defaultTabForEvent(event: NormalizedEvent): "Preview" | "Usage" {
+  return event.modelUsage ? "Usage" : "Preview";
+}
 
 interface InspectorStepProps {
   group: InspectorEventGroup;
@@ -17,12 +34,25 @@ interface InspectorStepProps {
 }
 
 export function InspectorStep({ group, details, loading, error, measurement, groupMeasurement, usageScope, groupUsage }: InspectorStepProps): JSX.Element {
-  const [tab, setTab] = useState<"Preview" | "Usage" | "Data">("Usage");
+  const [tab, setTab] = useState<"Preview" | "Usage" | "Data">(() => defaultTabForEvent(group.event));
   const [dataView, setDataView] = useState<"Raw" | "Table">("Raw");
+  useEffect(() => {
+    setTab(defaultTabForEvent(group.event));
+  }, [group.event.eventId]);
   const event = details[group.event.eventId] ?? group.event;
   const call = group.call ? details[group.call.eventId] ?? group.call : undefined;
   const result = group.result ? details[group.result.eventId] ?? group.result : undefined;
   const usage = event.modelUsage;
+  const syntheticUsage = isSyntheticUsageEvent(event);
+  const dataItems = useMemo(() => (call && result ? [call, result] : [event]), [call, result, event]);
+  const renderedData = useMemo(() => {
+    if (tab !== "Data" || loading || error) return [];
+    return dataItems.map((item) => ({
+      item,
+      rawJson: dataView === "Raw" ? JSON.stringify(item.raw, null, 2) : "",
+      rows: dataView === "Table" ? dataTableRows(item.raw) : [],
+    }));
+  }, [tab, loading, error, dataItems, dataView]);
   const seconds = measurement?.durationSeconds;
   const groupSeconds = groupMeasurement?.durationSeconds;
   const durationShare = seconds != null && groupSeconds != null && groupSeconds > 0 ? Math.min(100, Math.max(0, seconds / groupSeconds * 100)) : null;
@@ -44,7 +74,7 @@ export function InspectorStep({ group, details, loading, error, measurement, gro
     <div className="inspector-step-content">
       {tab !== "Preview" && loading && <p role="status">Loading full step details…</p>}
       {tab !== "Preview" && error && <p role="alert">{error}</p>}
-      {tab === "Preview" && <div className="inspector-preview">{usage ? <section className="inspector-preview-summary">
+      {tab === "Preview" && <div className="inspector-preview">{usage && syntheticUsage ? <section className="inspector-preview-summary">
         <h3>Model call usage</h3>
         <p>{usage.model} consumed {usage.totalTokens.toLocaleString()} recorded tokens: {usage.inputTokens.toLocaleString()} input and {usage.outputTokens.toLocaleString()} output.</p>
         <p className="subtle">The tree groups nearby events around this usage checkpoint. This grouping is inferred.</p>
@@ -98,11 +128,11 @@ export function InspectorStep({ group, details, loading, error, measurement, gro
         <div className="inspector-data-tabs" aria-label="Data format">
           {(["Raw", "Table"] as const).map(name => <button key={name} type="button" aria-pressed={dataView === name} onClick={() => setDataView(name)}>{name}</button>)}
         </div>
-        {!loading && !error && (call && result ? [call, result] : [event]).map(item => <section className="inspector-data-section" key={item.eventId}>
+        {renderedData.map(({ item, rawJson, rows }) => <section className="inspector-data-section" key={item.eventId}>
           <h3>#{item.index} · {item.eventKind}</h3>
-          {dataView === "Raw" ? <pre className="event-raw-json">{JSON.stringify(item.raw, null, 2)}</pre> : <table className="inspector-data-table" aria-label={`Event #${item.index} data`}>
+          {dataView === "Raw" ? <pre className="event-raw-json">{rawJson}</pre> : <table className="inspector-data-table" aria-label={`Event #${item.index} data`}>
             <thead><tr><th scope="col">Field</th><th scope="col">Value</th></tr></thead>
-            <tbody>{dataTableRows(item.raw).map(row => <tr key={row.field}><th scope="row">{row.field}</th><td>{row.value}</td></tr>)}</tbody>
+            <tbody>{rows.map(row => <tr key={row.field}><th scope="row">{row.field}</th><td>{row.value}</td></tr>)}</tbody>
           </table>}
         </section>)}
       </>}
