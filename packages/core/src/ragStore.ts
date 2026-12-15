@@ -584,13 +584,6 @@ export class RagStore {
       )
     `).get(filters) as { count: number }).count;
     const rows = this.db.prepare(`
-      WITH filtered_sessions AS (
-        SELECT * FROM rag_sessions
-        WHERE (@status = '' OR status = @status)
-          AND (@agent = '' OR agent = @agent)
-        ORDER BY COALESCE(last_event_ts, mtime_ms) DESC, trace_id
-        LIMIT @limit
-      )
       SELECT
         s.trace_id,
         s.session_id,
@@ -604,11 +597,14 @@ export class RagStore {
         e.model,
         e.dimension,
         e.vector
-      FROM filtered_sessions s
+      FROM rag_sessions s
       JOIN rag_documents d ON d.trace_id = s.trace_id AND d.kind = 'summary'
       JOIN rag_embeddings e ON e.document_id = d.document_id
-      WHERE (@model = '' OR e.model = @model)
+      WHERE (@status = '' OR s.status = @status)
+        AND (@agent = '' OR s.agent = @agent)
+        AND (@model = '' OR e.model = @model)
       ORDER BY COALESCE(s.last_event_ts, s.mtime_ms) DESC, s.trace_id
+      LIMIT @limit
     `).all(filters) as Array<{
       trace_id: string;
       session_id: string;

@@ -626,7 +626,7 @@ export function SummariesView({ onInspectTrace, selectedTraceId: selectedTraceId
             {viewMode !== "daily" && isSearching && results.length === 0 && <div className="empty">{loading ? "Searching…" : "No matches. Try another search or agent filter."}</div>}
             {viewMode !== "daily" && !isSearching && tocSummaries.length === 0 && <div className="empty">{loading ? "Loading summaries…" : `No ${summaryStatus} summaries. Try another status or agent filter.`}</div>}
           </div>
-          {viewMode !== "daily" && (projection?.items.length ?? 0) > 0 && (
+          {viewMode !== "daily" && (
             <SummaryProjectionPlot
               projection={projection}
               projectionOffsetDays={projectionOffsetDays}

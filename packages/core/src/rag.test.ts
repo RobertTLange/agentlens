@@ -592,6 +592,42 @@ describe("rag store", () => {
     expect(projection.warnings.some((warning) => warning.includes("at least two"))).toBe(true);
   });
 
+  it("returns older embedded summaries when newest sessions lack embeddings within limit", async () => {
+    const dir = await tempDir();
+    const config = testConfig(path.join(dir, "rag.db"));
+    const store = new RagStore(config);
+    store.setMeta("embedding_model", "test-model");
+    const seed = (traceId: string, lastEventTs: number, vector: number[] | null): void => {
+      const traceSummary = summary({ id: traceId, sessionId: `session-${traceId}`, lastEventTs, mtimeMs: lastEventTs });
+      const summaryContent = { ...content(), title: `Title ${traceId}` };
+      const corpus = buildRagCorpus({ summary: traceSummary, events: [event(0, `event ${traceId}`)] }, summaryContent);
+      store.upsertSession({
+        summary: traceSummary,
+        fingerprint: corpus.fingerprint,
+        status: "complete",
+        content: summaryContent,
+        summaryText: corpus.summaryText,
+        summaryModel: "fake",
+        summaryGeneratedAtMs: lastEventTs + 10,
+        nowMs: lastEventTs + 20,
+      });
+      store.replaceDocuments(traceId, corpus.documents, lastEventTs + 30);
+      if (vector) {
+        store.upsertEmbedding(`${traceId}:summary:0`, "test-model", new Float32Array(vector), lastEventTs + 40);
+      }
+    };
+    seed("trace-new-1", 1_700_000_004_000, null);
+    seed("trace-new-2", 1_700_000_003_000, null);
+    seed("trace-old-1", 1_700_000_002_000, [1, 0, 0]);
+    seed("trace-old-2", 1_700_000_001_000, [0, 1, 0]);
+    store.close();
+
+    const projection = await getRagProjection(config, { status: "complete", limit: 2 });
+
+    expect(projection.items.map((item) => item.traceId)).toEqual(["trace-old-1", "trace-old-2"]);
+    expect(projection.embeddedCount).toBe(2);
+  });
+
   it("assigns adaptive projection clusters without an eight-cluster cap", () => {
     const rows: Array<{ traceId: string }> = [];
     const points: Array<{ x: number; y: number }> = [];
