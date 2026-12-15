@@ -241,4 +241,66 @@ describe("buildAnalysis", () => {
     expect(analysis.summary.explicitSkillCount).toBe(3);
     expect(uncachedDetailCalls).toBe(0);
   });
+
+  it("detects Sakana Code read_skill invocations and sub-agent spawns", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agentlens-analysis-sakana-"));
+    const skillRoot = path.join(root, "skills");
+    await writeSkill(skillRoot, "clean-code");
+
+    const sakanaSessions = path.join(root, "repo", ".sakana", "sessions");
+    await mkdir(sakanaSessions, { recursive: true });
+    const now = Date.now();
+    await writeFile(
+      path.join(sakanaSessions, "1797326700000-12345678.jsonl"),
+      [
+        JSON.stringify({ type: "message", ts: now - 3000, role: "user", content: "Refactor and delegate research" }),
+        JSON.stringify({
+          type: "message",
+          ts: now - 2000,
+          role: "assistant",
+          content: "",
+          tool_calls: [
+            { id: "c1", type: "function", function: { name: "read_skill", arguments: '{"id":"clean-code"}' } },
+            { id: "c2", type: "function", function: { name: "spawn_sub_agent", arguments: '{"name":"researcher"}' } },
+            { id: "c3", type: "function", function: { name: "run_sub_agent", arguments: '{"name":"verifier"}' } },
+          ],
+        }),
+      ].join("\n"),
+      "utf8",
+    );
+
+    const config = mergeConfig({
+      sessionLogDirectories: [],
+      analysis: {
+        skillRoots: [skillRoot],
+        topSessionLimit: 10,
+        cachePath: path.join(root, "analysis-cache.json"),
+      },
+      sources: {
+        sakana_sessions: {
+          name: "sakana_sessions",
+          enabled: true,
+          roots: [sakanaSessions],
+          includeGlobs: ["*.jsonl"],
+          excludeGlobs: [],
+          maxDepth: 2,
+          agentHint: "sakana",
+        },
+      },
+    });
+    const index = new TraceIndex(config);
+    await index.refresh();
+
+    const analysis = buildAnalysis(index, { agent: "sakana" });
+    expect(analysis.summary.traceCount).toBe(1);
+    expect(analysis.summary.supportedTraceCount).toBe(1);
+    expect(analysis.summary.explicitSkillCount).toBe(1);
+    expect(analysis.summary.subagentSpawnCount).toBe(2);
+    expect(analysis.skills).toMatchObject([{ name: "clean-code", inventoryStatus: "configured", explicitCount: 1 }]);
+    expect(analysis.subagents).toMatchObject([
+      { name: "researcher", spawnCount: 1 },
+      { name: "verifier", spawnCount: 1 },
+    ]);
+    expect(analysis.byAgent.find((row) => row.agent === "sakana")?.detectorSupport).toBe("supported");
+  });
 });

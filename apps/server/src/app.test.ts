@@ -1114,6 +1114,28 @@ describe("server api", () => {
     expect(selected).toEqual([7002]);
   });
 
+  it("matches sakana open-file candidates only when process args resolve to sakana command", async () => {
+    const sessionId = "1797326612537-ca301fd0";
+    const selected = selectOpenFileProcessPids({
+      summary: {
+        agent: "sakana",
+        sessionId,
+      },
+      openFileProcesses: [
+        { pid: 7101, command: "tail", user: "rob" },
+        { pid: 7102, command: "sakana", user: "rob" },
+      ],
+      argsByPid: new Map<number, string>([
+        [7101, "tail -f /repo/.sakana/sessions/1797326612537-ca301fd0.jsonl"],
+        [7102, "/home/rob/.local/bin/sakana --resume 1797326612537-ca301fd0"],
+      ]),
+      identity: { username: "rob", uid: "501" },
+      requesterPid: 1000,
+    });
+
+    expect(selected).toEqual([7102]);
+  });
+
   it("selects cursor fallback process by matching cursor transcript project key", async () => {
     const sessionId = "81907d70-7e5c-45d8-bbbb-22f66e9878f0";
     const selected = selectCursorProjectProcessPids(
