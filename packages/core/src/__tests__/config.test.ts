@@ -81,7 +81,6 @@ describe("config", () => {
     const defaultEnabledSources = [
       "codex_home",
       "claude_projects",
-      "claude_history",
       "cursor_agent_transcripts",
       "opencode_storage_session",
       "gemini_tmp",
@@ -92,6 +91,7 @@ describe("config", () => {
     for (const sourceName of defaultEnabledSources) {
       expect(config.sources[sourceName]?.enabled).toBe(true);
     }
+    expect(config.sources.claude_history?.enabled).toBe(false);
     expect(config.sources.claude_projects?.excludeGlobs).toContain("**/subagents/agent-acompact-*.jsonl");
   });
 
