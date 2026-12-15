@@ -47,22 +47,17 @@ const EVENT_PASTEL_BY_FILL_CLASS: Readonly<Record<string, string>> = {
   "kind-none": "#f8fafc",
 };
 const DEFAULT_EVENT_PASTEL = "#f8fafc";
-const sessionColors = new Map<string, string>();
-const usedSessionColors = new Set<string>();
-
 export function sessionColor(traceId: string): string {
-  const existing = sessionColors.get(traceId);
-  if (existing) return existing;
   let hash = 2166136261;
-  for (const character of traceId) hash = Math.imul(hash ^ character.codePointAt(0)!, 16777619) >>> 0;
-  let color = "";
-  do {
-    color = `hsl(${(hash / 4294967296 * 360).toFixed(6)} 70% 60%)`;
-    hash = (hash + 1) >>> 0;
-  } while (usedSessionColors.has(color));
-  sessionColors.set(traceId, color);
-  usedSessionColors.add(color);
-  return color;
+  for (const character of traceId) {
+    hash = Math.imul(hash ^ character.codePointAt(0)!, 16777619) >>> 0;
+  }
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x85ebca6b) >>> 0;
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0xc2b2ae35) >>> 0;
+  hash ^= hash >>> 16;
+  return `hsl(${((hash / 4294967296) * 360).toFixed(6)} 70% 60%)`;
 }
 const AGENT_TOOLTIP_ORDER: AgentKind[] = ["codex", "claude", "cursor", "opencode", "gemini", "antigravity", "pi", "sakana", "unknown"];
 const HEATMAP_METRIC_OPTIONS: Array<{ value: ActivityHeatmapMetric; label: string }> = [

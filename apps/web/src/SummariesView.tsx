@@ -366,7 +366,7 @@ export function SummariesView({ onInspectTrace, selectedTraceId: selectedTraceId
       if (projectionRequestRef.current !== projectionRequestId) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (showLoading && projectionRequestRef.current === projectionRequestId) setLoading(false);
+      if (projectionRequestRef.current === projectionRequestId) setLoading(false);
     }
   }
 
