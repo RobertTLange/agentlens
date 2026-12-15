@@ -105,4 +105,30 @@ describe("event token usage", () => {
     expect(index.getTraceEvent(id, usageRow!.eventId, { includeMeta: false, includeUsage: true }).modelUsage?.totalTokens).toBe(110);
     expect(() => index.getTraceEvent(id, usageRow!.eventId, { includeMeta: false })).toThrow(/unknown trace event/);
   });
+
+  it("carries forward lastKnownModel on Antigravity checkpoint rows lacking model so session cost is preserved", () => {
+    const config = mergeConfig();
+    const events = [
+      makeEvent({
+        traceId: "ag-trace",
+        index: 1,
+        offset: 1,
+        eventKind: "assistant",
+        rawType: "PLANNER_RESPONSE",
+        raw: { type: "PLANNER_RESPONSE", model: "gemini-2.5-pro", input_tokens: 1_000, cache_read_tokens: 5_000, output_tokens: 200 },
+      }),
+      makeEvent({
+        traceId: "ag-trace",
+        index: 2,
+        offset: 2,
+        eventKind: "meta",
+        rawType: "CHECKPOINT",
+        raw: { type: "CHECKPOINT", model: null, input_tokens: 500, cache_read_tokens: 10_000, output_tokens: 100 },
+      }),
+    ];
+    const metrics = deriveSessionMetrics(events, "antigravity", config);
+    expect(metrics.costEstimateUsd).not.toBeNull();
+    expect(metrics.costEstimateUsd!).toBeGreaterThan(0);
+    expect(metrics.modelTokenSharesTop.map((row) => row.model)).toEqual(["gemini-2.5-pro"]);
+  });
 });

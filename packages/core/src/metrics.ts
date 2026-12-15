@@ -747,10 +747,15 @@ const ANTIGRAVITY_TOKEN_FIELDS = ["input_tokens", "cache_read_tokens", "output_t
 
 /** Antigravity CLI (1.5+) puts the model and token counts on each model response row. */
 function deriveAntigravityMetrics(events: NormalizedEvent[], config: AppConfig): SessionMetrics {
+  const firstKnownModel =
+    events.map((event) => asString(asRecord(event.raw).model).trim()).find((model) => model.length > 0) || "";
+  let lastKnownModel = firstKnownModel;
   return deriveReportedUsageMetrics(events, config, "antigravity", (raw) => {
+    const explicitModel = asString(raw.model).trim();
+    if (explicitModel) lastKnownModel = explicitModel;
     if (!ANTIGRAVITY_TOKEN_FIELDS.some((field) => typeof raw[field] === "number")) return null;
     return {
-      model: asString(raw.model) || "<unknown>",
+      model: explicitModel || lastKnownModel || "<unknown>",
       totals: finalizeTokenTotals({
         ...emptyTokenTotals(),
         inputTokens: toNumber(raw.input_tokens),
