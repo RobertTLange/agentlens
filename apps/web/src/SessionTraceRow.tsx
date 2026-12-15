@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { SessionActivityStatus, TraceSummary } from "@agentlens/contracts";
 import { formatUsd, formatUsdCompact, iconForAgent, pathTail } from "./view-model.js";
 
@@ -418,7 +418,7 @@ function describeCompositionTooltip(pie: CompositionPieModel): string {
   ].join("\n");
 }
 
-export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
+function SessionTraceRowComponent(props: SessionTraceRowProps): JSX.Element {
   const {
     trace,
     activityStatus,
@@ -854,3 +854,37 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
     </div>
   );
 }
+
+function areSessionTraceRowPropsEqual(prev: SessionTraceRowProps, next: SessionTraceRowProps): boolean {
+  if (
+    prev.trace !== next.trace ||
+    prev.activityStatus !== next.activityStatus ||
+    prev.isActive !== next.isActive ||
+    prev.isPathExpanded !== next.isPathExpanded ||
+    prev.isEntering !== next.isEntering ||
+    prev.isOpening !== next.isOpening ||
+    prev.isStopping !== next.isStopping ||
+    prev.isSendingInput !== next.isSendingInput ||
+    prev.inputValue !== next.inputValue ||
+    prev.openError !== next.openError ||
+    prev.stopError !== next.stopError ||
+    prev.inputError !== next.inputError ||
+    prev.pulseSeq !== next.pulseSeq ||
+    prev.onSelect !== next.onSelect ||
+    prev.onOpen !== next.onOpen ||
+    prev.onInputChange !== next.onInputChange ||
+    prev.onInputSubmit !== next.onInputSubmit ||
+    prev.onTogglePath !== next.onTogglePath ||
+    prev.onStop !== next.onStop ||
+    prev.onFilterProject !== next.onFilterProject ||
+    prev.rowRef !== next.rowRef ||
+    prev.fmtTime !== next.fmtTime
+  ) {
+    return false;
+  }
+  const prevAge = formatCompactAge(prev.trace.lastEventTs ?? null, prev.nowMs);
+  const nextAge = formatCompactAge(next.trace.lastEventTs ?? null, next.nowMs);
+  return prevAge?.short === nextAge?.short && prevAge?.long === nextAge?.long;
+}
+
+export const SessionTraceRow = memo(SessionTraceRowComponent, areSessionTraceRowPropsEqual);

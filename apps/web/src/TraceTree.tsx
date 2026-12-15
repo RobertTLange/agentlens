@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { EventKind, NormalizedEvent, TraceSummary } from "@agentlens/contracts";
 import { extractErrorSnippet, extractReadableSnippet, extractToolArgSnippet, summarizeLoopWork, summarizeTurnOutcome, type LoopWorkSummary } from "./event-preview.js";
 import { buildAgentLoopTree, traceTreeMeasurements, type TraceTreeMeasurement, type TraceTreeNode } from "./trace-tree-model.js";
@@ -106,7 +106,7 @@ function filterTreeIteratively(
   return result;
 }
 
-export function TraceTree({
+function TraceTreeComponent({
   headerActions,
   sessionSummary,
   keyboardNavigation = "off",
@@ -415,3 +415,5 @@ export function TraceTree({
     </section>
   );
 }
+
+export const TraceTree = memo(TraceTreeComponent);

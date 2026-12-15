@@ -418,6 +418,15 @@ function decodeBase64Url(input: string): string {
   return new TextDecoder().decode(bytes);
 }
 
+function useStableStringArray(values: string[]): string[] {
+  const ref = useRef<string[]>(values);
+  const prev = ref.current;
+  if (prev.length !== values.length || prev.some((value, index) => value !== values[index])) {
+    ref.current = values;
+  }
+  return ref.current;
+}
+
 export function App(): JSX.Element {
   const [overview, setOverview] = useState<OverviewStats | null>(null);
   const [startup, setStartup] = useState<IndexStartupStatus | null>(null);
@@ -702,8 +711,10 @@ export function App(): JSX.Element {
   }, [timelineEventRenderLimit, tocRows]);
   const timelineMeasurements = useMemo(() => traceTreeMeasurements(buildAgentLoopTree(page?.events ?? [])), [page?.events]);
   const timelineStripEvents = useMemo(() => buildTimelineStripSegments(visibleTimelineEvents), [visibleTimelineEvents]);
-  const tocRowIds = useMemo(() => renderedTocRows.map((row) => row.eventId), [renderedTocRows]);
-  const renderedTraceIds = useMemo(() => renderedTraces.map((trace) => trace.id), [renderedTraces]);
+  const rawTocRowIds = useMemo(() => renderedTocRows.map((row) => row.eventId), [renderedTocRows]);
+  const rawRenderedTraceIds = useMemo(() => renderedTraces.map((trace) => trace.id), [renderedTraces]);
+  const tocRowIds = useStableStringArray(rawTocRowIds);
+  const renderedTraceIds = useStableStringArray(rawRenderedTraceIds);
   const hiddenOlderTraceCount = Math.max(0, olderTraces.length - visibleOlderTraces.length);
   const timelineStripShowsRightGlow =
     timelineStripHasOverflow && timelineOffscreenAppendCount > 0 && !timelineStripPinnedToLatest;
@@ -1612,7 +1623,7 @@ export function App(): JSX.Element {
       });
     };
 
-    if (cachedEntry) {
+    if (cachedEntry && pageRef.current !== cachedEntry.page) {
       applyTraceDetail(cachedEntry.page);
     }
 
@@ -1668,7 +1679,7 @@ export function App(): JSX.Element {
         if (isAdHocSelection) {
           setDeepLinkWarning("Requested trace file not found; showing latest indexed session.");
           setActiveAdHocEncodedPath("");
-          setSelectedId(traces[0]?.id ?? "");
+          setSelectedId(tracesRef.current[0]?.id ?? "");
           return;
         }
         setStatus(`Trace load failed: ${String(error)}`);
@@ -1679,7 +1690,7 @@ export function App(): JSX.Element {
     return () => {
       abortController.abort();
     };
-  }, [clearEventAppendQueue, includeMeta, liveTick, selectedId, selectedTraceSummaryStamp, traces]);
+  }, [clearEventAppendQueue, includeMeta, liveTick, selectedId, selectedTraceSummaryStamp]);
 
   useEffect(() => {
     const traceId = selectedTraceSummary?.id ?? "";
@@ -2252,6 +2263,10 @@ export function App(): JSX.Element {
     [flashHeaderStatus],
   );
 
+  const handleFilterProject = useCallback((project: string): void => {
+    setQuery((current) => (current.trim().toLowerCase() === project.toLowerCase() ? "" : project));
+  }, []);
+
   const renderTraceRow = (trace: TraceSummary): JSX.Element => {
     const isActive = trace.id === selectedId;
     const isPathExpanded = expandedPathTraceIds.has(trace.id);
@@ -2280,9 +2295,7 @@ export function App(): JSX.Element {
         onInputSubmit={sendTraceInput}
         onTogglePath={toggleTracePathExpanded}
         onStop={stopTraceSession}
-        onFilterProject={(project) =>
-          setQuery((current) => (current.trim().toLowerCase() === project.toLowerCase() ? "" : project))
-        }
+        onFilterProject={handleFilterProject}
         rowRef={bindTraceRowRef(trace.id)}
         fmtTime={fmtTime}
       />
