@@ -25,7 +25,7 @@ export interface SessionNaming {
   lastAction?: string;
 }
 
-interface AntigravitySummaryMeta {
+export interface AntigravitySummaryMeta {
   title: string;
   cwd: string;
   agentName: string;
@@ -98,7 +98,7 @@ function firstWorkspaceFromUris(rawWorkspaceUris: unknown): string {
   return "";
 }
 
-function lookupAntigravitySummaryMeta(filePath: string, sessionId: string): AntigravitySummaryMeta | null {
+export function lookupAntigravitySummaryMeta(filePath: string, sessionId: string): AntigravitySummaryMeta | null {
   if (!sessionId) return null;
   const agRoot = antigravityRootFromTranscriptPath(filePath);
   if (!agRoot) return null;
@@ -252,8 +252,9 @@ export function inferSessionNaming(input: {
   sessionId: string;
   events: NormalizedEvent[];
   sakanaHomes?: string[];
+  subagentDescription?: string;
 }): SessionNaming {
-  const { agent, sourceProfile, path: filePath, sessionId, events, sakanaHomes } = input;
+  const { agent, sourceProfile, path: filePath, sessionId, events, sakanaHomes, subagentDescription } = input;
   const isGlobalHistoryFile =
     sourceProfile === "claude_history" ||
     (agent === "claude" && path.basename(filePath).toLowerCase() === "history.jsonl");
@@ -276,7 +277,7 @@ export function inferSessionNaming(input: {
 
   const nativeEventTitle = nativeTitleFromEvents(agent, events);
   const nativeStoreTitle = cleanSingleLineTitle(
-    agMeta?.title || sakanaMeta?.name || sakanaMeta?.title || "",
+    agMeta?.title || sakanaMeta?.name || sakanaMeta?.title || subagentDescription || "",
   );
   const initialUserPrompt = firstUserPromptTitle(events);
   const title =

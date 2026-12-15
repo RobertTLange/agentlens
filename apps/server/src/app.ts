@@ -555,7 +555,51 @@ function listRecentTraceSummaries(
   const agent = options.agent?.trim().toLowerCase();
   const limit = parsePositiveInt(options.limit, DEFAULT_RECENT_TRACE_LIMIT);
   const filtered = traceIndex.getSummaries().filter((summary) => (agent ? summary.agent === agent : true));
-  return filtered.slice(0, limit);
+  const byId = new Map(filtered.map((summary) => [summary.id, summary] as const));
+  const childrenByParent = new Map<string, TraceSummary[]>();
+  for (const summary of filtered) {
+    const parentId = summary.parentTraceId;
+    if (!parentId || !byId.has(parentId)) continue;
+    const list = childrenByParent.get(parentId);
+    if (list) list.push(summary);
+    else childrenByParent.set(parentId, [summary]);
+  }
+  if (childrenByParent.size === 0) {
+    return filtered.slice(0, limit);
+  }
+
+  const roots = filtered.filter((summary) => !summary.parentTraceId || !byId.has(summary.parentTraceId));
+  const effectiveTsCache = new Map<string, number>();
+  const effectiveActivityTs = (summary: TraceSummary): number => {
+    const cached = effectiveTsCache.get(summary.id);
+    if (cached !== undefined) return cached;
+    let best = summary.lastEventTs ?? summary.mtimeMs;
+    const children = childrenByParent.get(summary.id);
+    if (children) {
+      for (const child of children) {
+        const childTs = effectiveActivityTs(child);
+        if (childTs > best) best = childTs;
+      }
+    }
+    effectiveTsCache.set(summary.id, best);
+    return best;
+  };
+
+  const selectedRoots = [...roots]
+    .sort((a, b) => effectiveActivityTs(b) - effectiveActivityTs(a) || a.id.localeCompare(b.id))
+    .slice(0, limit);
+
+  const included = new Set<string>();
+  const queue: TraceSummary[] = [...selectedRoots];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (included.has(current.id)) continue;
+    included.add(current.id);
+    const children = childrenByParent.get(current.id);
+    if (children) queue.push(...children);
+  }
+
+  return filtered.filter((summary) => included.has(summary.id));
 }
 
 function asSessionCwd(value: unknown): string {
@@ -2682,6 +2726,18 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
       const pageOptions = parseTracePageOptions(query);
       const page = traceIndex.getTracePage(resolvedId, pageOptions);
       return page;
+    } catch (error) {
+      reply.code(404);
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
+  server.get("/api/trace/:id/subagents", async (request, reply) => {
+    const params = request.params as { id: string };
+
+    try {
+      const resolvedId = await resolveTraceIdHydrating(params.id);
+      return { traceId: resolvedId, subagents: traceIndex.getSubagents(resolvedId) };
     } catch (error) {
       reply.code(404);
       return { error: error instanceof Error ? error.message : String(error) };

@@ -42,7 +42,8 @@ import {
   type SessionUsagePoint,
 } from "./metrics.js";
 import { redactEvents, redactText } from "./redaction.js";
-import { inferSessionNaming } from "./sessionNaming.js";
+import { inferSessionNaming, lookupAntigravitySummaryMeta } from "./sessionNaming.js";
+import { inferSubagentLink, resolveParentTraceLinks } from "./subagentLink.js";
 import {
   DEFAULT_MAX_WATCHED_SAKANA_DIRS,
   SAKANA_FAILURE_COOLDOWN_MS,
@@ -787,6 +788,15 @@ function summarize(
   });
   const activityBinsMeta = buildActivityBins(events);
   const sessionMetrics = precomputedMetrics ?? deriveSessionMetrics(events, agent, config);
+  const agMeta = agent === "antigravity" ? lookupAntigravitySummaryMeta(file.path, sessionId) : null;
+  const subagentLink = inferSubagentLink({
+    agent,
+    path: file.path,
+    sessionId,
+    events,
+    ...(agMeta?.parentId ? { antigravityParentId: agMeta.parentId } : {}),
+    ...(agMeta?.agentName ? { antigravityAgentName: agMeta.agentName } : {}),
+  });
   const sessionNaming = inferSessionNaming({
     agent,
     sourceProfile: file.sourceProfile,
@@ -794,6 +804,7 @@ function summarize(
     sessionId,
     events,
     ...(file.sakanaHome ? { sakanaHomes: [file.sakanaHome] } : {}),
+    ...(subagentLink.subagentDescription ? { subagentDescription: subagentLink.subagentDescription } : {}),
   });
   const redactedCwd = sessionNaming.cwd ? redactText(sessionNaming.cwd, config.redaction) : "";
   const redactedProjectName = sessionNaming.projectName
@@ -804,6 +815,9 @@ function summarize(
     ? redactText(sessionNaming.latestUserPrompt, config.redaction)
     : "";
   const redactedLastAction = sessionNaming.lastAction ? redactText(sessionNaming.lastAction, config.redaction) : "";
+  const redactedSubagentRole = subagentLink.subagentRole
+    ? redactText(subagentLink.subagentRole, config.redaction)
+    : "";
   const topTools: NamedCount[] = Array.from(topToolCounts.entries())
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 12)
@@ -816,6 +830,9 @@ function summarize(
     agent,
     parser,
     sessionId,
+    ...(subagentLink.parentSessionId ? { parentSessionId: subagentLink.parentSessionId } : {}),
+    ...(redactedSubagentRole ? { subagentRole: redactedSubagentRole } : {}),
+    ...(subagentLink.parentToolUseId ? { parentToolUseId: subagentLink.parentToolUseId } : {}),
     ...(redactedCwd ? { cwd: redactedCwd } : {}),
     ...(redactedProjectName ? { projectName: redactedProjectName } : {}),
     ...(redactedTitle ? { title: redactedTitle } : {}),
@@ -1255,9 +1272,29 @@ export class TraceIndex extends EventEmitter {
     }
   }
 
+  private reconcileParentTraceLinks(options: { mode?: "emit" | "silent" } = {}): void {
+    const mode = options.mode ?? "emit";
+    const resolved = resolveParentTraceLinks(Array.from(this.entries.values(), (entry) => entry.summary));
+    for (const [id, entry] of this.entries.entries()) {
+      const nextParent = resolved.get(id);
+      if (entry.summary.parentTraceId === nextParent) continue;
+      const nextSummary: TraceSummary = { ...entry.summary };
+      if (nextParent) {
+        nextSummary.parentTraceId = nextParent;
+      } else {
+        delete nextSummary.parentTraceId;
+      }
+      entry.summary = nextSummary;
+      if (mode === "emit") {
+        this.emitStream("trace_updated", { summary: nextSummary });
+      }
+    }
+  }
+
   private finishMutationBatch(refreshNowMs: number, stats: RefreshStats): void {
     this.applyRetention(refreshNowMs);
     this.refreshActivityStatus(refreshNowMs, stats);
+    this.reconcileParentTraceLinks({ mode: "emit" });
     this.perf.trackedFiles = this.entries.size;
     this.perf.dirtyPathQueue = this.dirtyPaths.size;
     const retentionStats = this.buildRetentionStats();
@@ -2330,6 +2367,7 @@ export class TraceIndex extends EventEmitter {
     );
     const summary: TraceSummary = {
       ...mergedSummary,
+      ...(current.summary.parentTraceId ? { parentTraceId: current.summary.parentTraceId } : {}),
       residentTier: current.summary.residentTier,
       isMaterialized: true,
     };
@@ -2451,6 +2489,29 @@ export class TraceIndex extends EventEmitter {
 
   getSummaries(): TraceSummary[] {
     return sortSummaries(Array.from(this.entries.values(), (entry) => entry.summary));
+  }
+
+  getSubagents(parentTraceId: string): TraceSummary[] {
+    const childrenByParent = new Map<string, TraceSummary[]>();
+    for (const entry of this.entries.values()) {
+      const parentId = entry.summary.parentTraceId;
+      if (!parentId) continue;
+      const list = childrenByParent.get(parentId);
+      if (list) list.push(entry.summary);
+      else childrenByParent.set(parentId, [entry.summary]);
+    }
+    const descendants: TraceSummary[] = [];
+    const seen = new Set<string>([parentTraceId]);
+    const queue = [...(childrenByParent.get(parentTraceId) ?? [])];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      if (seen.has(current.id)) continue;
+      seen.add(current.id);
+      descendants.push(current);
+      const nested = childrenByParent.get(current.id);
+      if (nested) queue.push(...nested);
+    }
+    return sortSummaries(descendants);
   }
 
   getOverview(): OverviewStats {
@@ -2677,6 +2738,9 @@ export class TraceIndex extends EventEmitter {
       this.pendingHydrationIds.delete(file.id);
       this.pendingHydrationPaths.delete(file.path);
       await this.upsertFile(file, nowMs);
+    }
+    if (matches.length > 0) {
+      this.reconcileParentTraceLinks({ mode: "emit" });
     }
     return matches.length > 0;
   }
