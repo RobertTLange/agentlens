@@ -105,6 +105,12 @@ function redactEventWithCompiled(
   };
 }
 
+export function redactText(value: string, config: AppConfig["redaction"]): string {
+  if (!value || !shouldRedact(config)) return value;
+  const patterns = compilePatterns(config);
+  return redactString(value, config.replacement, patterns.value);
+}
+
 export function redactEvent(event: NormalizedEvent, config: AppConfig["redaction"]): NormalizedEvent {
   if (!shouldRedact(config)) return event;
   const patterns = compilePatterns(config);

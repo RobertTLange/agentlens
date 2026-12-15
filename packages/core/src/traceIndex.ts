@@ -40,7 +40,8 @@ import {
   deriveSessionMetrics,
   type SessionUsagePoint,
 } from "./metrics.js";
-import { redactEvents } from "./redaction.js";
+import { redactEvents, redactText } from "./redaction.js";
+import { inferSessionNaming } from "./sessionNaming.js";
 import {
   DEFAULT_MAX_WATCHED_SAKANA_DIRS,
   SAKANA_FAILURE_COOLDOWN_MS,
@@ -709,6 +710,14 @@ function summarize(
   });
   const activityBinsMeta = buildActivityBins(events);
   const sessionMetrics = deriveSessionMetrics(events, agent, config);
+  const sessionNaming = inferSessionNaming({
+    agent,
+    path: file.path,
+    sessionId,
+    events,
+    ...(file.sakanaHome ? { sakanaHomes: [file.sakanaHome] } : {}),
+  });
+  const redactedTitle = sessionNaming.title ? redactText(sessionNaming.title, config.redaction) : "";
   const topTools: NamedCount[] = Array.from(topToolCounts.entries())
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 12)
@@ -721,6 +730,9 @@ function summarize(
     agent,
     parser,
     sessionId,
+    ...(sessionNaming.cwd ? { cwd: sessionNaming.cwd } : {}),
+    ...(sessionNaming.projectName ? { projectName: sessionNaming.projectName } : {}),
+    ...(redactedTitle ? { title: redactedTitle } : {}),
     sizeBytes: file.sizeBytes,
     mtimeMs: file.mtimeMs,
     firstEventTs,

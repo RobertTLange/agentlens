@@ -252,6 +252,9 @@ export interface TraceSummary {
   agent: AgentKind;
   parser: string;
   sessionId: string;
+  cwd?: string;
+  projectName?: string;
+  title?: string;
   sizeBytes: number;
   mtimeMs: number;
   firstEventTs?: number | null;
