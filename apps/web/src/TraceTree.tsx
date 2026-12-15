@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { EventKind, NormalizedEvent, TraceSummary } from "@agentlens/contracts";
+import { extractErrorSnippet, extractReadableSnippet, extractToolArgSnippet, summarizeLoopWork, type LoopWorkSummary } from "./event-preview.js";
 import { buildAgentLoopTree, traceTreeMeasurements, type TraceTreeMeasurement, type TraceTreeNode } from "./trace-tree-model.js";
 import { formatCompactNumber, formatUsd, formatUsdCompact, type TimelineSortDirection } from "./view-model.js";
 
@@ -28,58 +29,27 @@ const EVENT_ICONS: Record<EventKind | "model", string> = {
 
 const ROW_STEP = 160;
 const EXPAND_ALL_MAX_ROWS = 640;
-const TOOL_ARG_KEYS = ["command", "cmd", "file_path", "filePath", "path", "pattern", "query", "url", "target", "prompt", "description", "recipient", "text", "name"] as const;
 
-function collapseSingleLine(value: string, maxLength: number): string {
-  const clean = value.replace(/\s+/g, " ").trim();
-  if (clean.length <= maxLength) return clean;
-  return `${clean.slice(0, maxLength - 1)}…`;
-}
-
-function extractToolArgSnippet(event: NormalizedEvent): string {
-  const rawArgs = event.toolArgsText?.trim();
-  if (rawArgs) {
-    if (rawArgs.startsWith("{")) {
-      try {
-        const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          for (const key of TOOL_ARG_KEYS) {
-            const candidate = parsed[key];
-            if (typeof candidate === "string" && candidate.trim()) {
-              return collapseSingleLine(candidate, 72);
-            }
-          }
-          for (const candidate of Object.values(parsed)) {
-            if (typeof candidate === "string" && candidate.trim()) {
-              return collapseSingleLine(candidate, 72);
-            }
-          }
-        }
-      } catch { /* Fall through to plain text preview. */ }
+function collectLoopSummaries(roots: TraceTreeNode[]): Map<string, LoopWorkSummary> {
+  const summaries = new Map<string, LoopWorkSummary>();
+  const stack: TraceTreeNode[] = [...roots];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (node.event.modelUsage) {
+      summaries.set(node.event.eventId, summarizeLoopWork(node));
     }
-    return collapseSingleLine(rawArgs, 72);
+    for (let i = node.children.length - 1; i >= 0; i -= 1) {
+      stack.push(node.children[i]!);
+    }
   }
-  const preview = event.preview?.trim() ?? "";
-  if (!preview || preview === "[]") return "";
-  const prefix = `${event.toolName || event.toolType}:`;
-  const stripped = event.toolName && preview.toLowerCase().startsWith(prefix.toLowerCase())
-    ? preview.slice(prefix.length).trim()
-    : preview;
-  if (!stripped || stripped.toLowerCase() === `tool ${event.toolName}`.toLowerCase()) return "";
-  return collapseSingleLine(stripped, 72);
+  return summaries;
 }
 
-function extractErrorSnippet(event: NormalizedEvent): string {
-  if (!event.hasError) return "";
-  const source = event.toolResultText || event.preview || "";
-  const firstLine = source
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line.length > 0 && line !== "{}" && line !== "[]");
-  return firstLine ? collapseSingleLine(firstLine, 84) : "";
-}
-
-function filterTreeIteratively(tree: TraceTreeNode[], term: string): TraceTreeNode[] {
+function filterTreeIteratively(
+  tree: TraceTreeNode[],
+  term: string,
+  loopSummaries: Map<string, LoopWorkSummary>,
+): TraceTreeNode[] {
   const ordered: TraceTreeNode[] = [];
   const stack: TraceTreeNode[] = [...tree];
   while (stack.length) {
@@ -98,6 +68,7 @@ function filterTreeIteratively(tree: TraceTreeNode[], term: string): TraceTreeNo
       const kept = filteredByNode.get(child);
       if (kept) keptChildren.push(kept);
     }
+    const loopSummary = loopSummaries.get(event.eventId);
     const text = [
       event.preview,
       event.searchText,
@@ -107,7 +78,7 @@ function filterTreeIteratively(tree: TraceTreeNode[], term: string): TraceTreeNo
       event.toolArgsText,
       event.toolResultText,
       event.modelUsage?.model,
-      event.modelUsage ? `model call loop ${node.loopNumber ?? ""}` : "",
+      event.modelUsage ? `model call loop ${node.loopNumber ?? ""} ${loopSummary?.headline ?? ""}` : "",
       `#${event.index}`,
     ]
       .join(" ")
@@ -134,11 +105,12 @@ export function TraceTree({
 }: TraceTreeProps): JSX.Element {
   const [query, setQuery] = useState("");
   const tree = useMemo(() => buildAgentLoopTree(events), [events]);
+  const loopSummaries = useMemo(() => collectLoopSummaries(tree), [tree]);
   const roots = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (!term) return tree;
-    return filterTreeIteratively(tree, term);
-  }, [tree, query]);
+    return filterTreeIteratively(tree, term, loopSummaries);
+  }, [tree, query, loopSummaries]);
   const computedMeasurements = useMemo(
     () => (providedMeasurements ? null : traceTreeMeasurements(buildAgentLoopTree(measurementEvents ?? events))),
     [providedMeasurements, measurementEvents, events],
@@ -305,11 +277,22 @@ export function TraceTree({
           {visibleRows.map(({ node: { event, children, loopNumber }, depth }) => {
             const measurement = measurements.get(event.eventId);
             const usage = event.modelUsage;
+            const loopSummary = usage ? loopSummaries.get(event.eventId) : undefined;
             const cacheHitPct = usage && usage.inputTokens > 0 && usage.cachedInputTokens > 0
               ? Math.min(100, (usage.cachedInputTokens / usage.inputTokens) * 100)
               : null;
             const toolArgSnippet = !usage && event.eventKind === "tool_use" ? extractToolArgSnippet(event) : "";
+            const readableSnippet = !usage && event.eventKind !== "tool_use" ? extractReadableSnippet(event, 76) : "";
             const errorSnippet = event.hasError && event.eventKind === "tool_result" ? extractErrorSnippet(event) : "";
+            const rowTitle = usage
+              ? `${loopNumber ? `Loop ${loopNumber} · ` : ""}${loopSummary?.headline ?? "Model call"}`
+              : event.eventKind === "tool_use"
+                ? event.toolName || event.toolType || "Tool call"
+                : event.eventKind === "tool_result"
+                  ? "Tool output"
+                  : event.eventKind === "reasoning"
+                    ? readableSnippet ? `Thinking · ${readableSnippet}` : "Reasoning"
+                    : readableSnippet || (event.preview && event.preview !== "[]" ? event.preview : event.eventKind);
             const hotspotRatio = usage
               ? loopHotspotScale.maxCost > 0 && usage.costUsd != null
                 ? Math.min(1, Math.max(0.04, usage.costUsd / loopHotspotScale.maxCost))
@@ -335,10 +318,22 @@ export function TraceTree({
                 <svg className={`trace-tree-type-icon type-${usage ? "model" : event.eventKind}`} data-event-type={usage ? "model" : event.eventKind} data-event-kind={event.eventKind} viewBox="0 0 24 24" aria-hidden="true"><path d={EVENT_ICONS[usage ? "model" : event.eventKind]} /></svg>
                 <span className="trace-tree-copy">
                   <span className="trace-tree-preview">
-                    {usage ? `${loopNumber ? `Loop ${loopNumber} · ` : ""}Model call` : event.eventKind === "tool_use" ? event.toolName || event.toolType || "Tool call" : event.eventKind === "tool_result" ? "Tool output" : event.eventKind === "reasoning" ? "Reasoning" : event.preview && event.preview !== "[]" ? event.preview : event.eventKind}
+                    {rowTitle}
                     {toolArgSnippet && <span className="trace-tree-arg-snippet mono"> · {toolArgSnippet}</span>}
+                    {!usage && event.eventKind === "tool_result" && !errorSnippet && readableSnippet && (
+                      <span className="trace-tree-arg-snippet mono"> · {readableSnippet}</span>
+                    )}
                   </span>
                   <span className="trace-tree-meta">#{event.index} · {usage ? `${usage.model === "<unknown>" ? "Model response" : usage.model}` : event.eventKind}{event.toolType ? ` · ${event.toolType}` : ""}{event.hasError ? " · Error" : ""}</span>
+                  {loopSummary && loopSummary.badges.length > 0 && (
+                    <span className="trace-tree-loop-badges mono">
+                      {loopSummary.badges.map((badge) => (
+                        <span key={`${badge.tone}:${badge.label}`} className={`trace-tree-loop-badge ${badge.tone === "error" ? "is-error" : ""}`}>
+                          {badge.label}
+                        </span>
+                      ))}
+                    </span>
+                  )}
                   <span className="trace-tree-metrics" title="Elapsed span and recorded tokens for this loaded branch. Missing measurements are shown as —; tokens may cover only part of the branch.">
                     <span title={measurement?.durationEstimated ? "Estimated gap to the next recorded event; includes waiting time." : "Elapsed span of linked events, when available."}>{measurement?.durationEstimated ? "~" : ""}{measurement?.durationSeconds?.toLocaleString(undefined, { maximumFractionDigits: 2 }) ?? "—"} s</span>
                     {measurement?.tokens != null && <span title={`Recorded usage: ${(usage?.totalTokens ?? measurement.tokens).toLocaleString()} tokens`}>{formatCompactNumber(usage?.totalTokens ?? measurement.tokens)} {event.eventKind === "user" ? "turn tokens" : "tokens"}</span>}

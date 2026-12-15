@@ -118,23 +118,51 @@ export class ClaudeParser implements TraceParser {
 
         if (content.length === 0) {
           const textBlocks = extractTextBlocks(message.content);
+          let fallbackPreview = "";
+          if (rawType === "system") {
+            const directContent = compactText(value.content);
+            if (directContent) {
+              fallbackPreview = directContent;
+            } else if (subtype) {
+              const prettySubtype = subtype
+                .replace(/[_-]+/g, " ")
+                .replace(/^\w/, (ch) => ch.toUpperCase());
+              const durationMs =
+                typeof value.durationMs === "number" && Number.isFinite(value.durationMs)
+                  ? value.durationMs
+                  : typeof value.duration_ms === "number" && Number.isFinite(value.duration_ms)
+                    ? value.duration_ms
+                    : null;
+              const hookCount =
+                typeof value.hookCount === "number" && Number.isFinite(value.hookCount) ? value.hookCount : null;
+              if (durationMs !== null) {
+                const seconds = durationMs >= 1000 ? `${(durationMs / 1000).toFixed(1)} s` : `${Math.round(durationMs)} ms`;
+                fallbackPreview = `${prettySubtype} (${seconds})`;
+              } else if (hookCount !== null) {
+                fallbackPreview = `${prettySubtype} (${hookCount} hook${hookCount === 1 ? "" : "s"})`;
+              } else {
+                fallbackPreview = prettySubtype;
+              }
+            }
+          }
           const preview = textBlocks[0]
             ? normalizePreview(textBlocks[0])
-            : normalizePreview(asString(message.id || rawType || role));
+            : normalizePreview(fallbackPreview || asString(message.id || rawType || role));
 
           pushEvent(
             {
               timestampMs,
               sessionId,
               eventKind: eventKindFromRole(role),
-              rawType: rawType || "message",
+              rawType: rawType === "system" && subtype ? subtype : rawType || "message",
               role,
               preview,
-              textBlocks,
+              textBlocks: textBlocks.length > 0 ? textBlocks : fallbackPreview ? [fallbackPreview] : [],
+              hasError: rawType === "system" && (Boolean(value.error) || subtype.includes("error")),
               parentToolUseId: asString(value.parent_tool_use_id || value.parentUuid),
               parentEventId,
               tocLabel: preview,
-              searchChunks: [rawType, role, asString(message.id), ...textBlocks],
+              searchChunks: [rawType, subtype, role, asString(message.id), fallbackPreview, ...textBlocks],
               raw: value,
             },
             row.offset,

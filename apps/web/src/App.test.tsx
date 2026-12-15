@@ -1352,7 +1352,7 @@ describe("App sessions list live motion", () => {
     await waitFor(() => expect(document.querySelector(".trace-tree-usage")?.textContent).toContain("Input 100"));
     expect(document.querySelector(".trace-tree-usage")?.textContent).toContain("Cached 80");
     expect(document.querySelector(".trace-tree-usage")?.textContent).toContain("Output 40");
-    expect(document.querySelector(".trace-tree-list")?.textContent).toContain("Loop 1 · Model call");
+    expect(document.querySelector(".trace-tree-list")?.textContent).toContain("Loop 1 · Response");
     expect(document.querySelector(".trace-tree-list")?.textContent).toContain("140 turn tokens");
     expect(document.querySelector(".trace-tree-list")?.textContent).toContain("$0.0123");
     expect(document.querySelector(".trace-tree-list")?.textContent).not.toContain("text tokens");

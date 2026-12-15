@@ -129,4 +129,29 @@ describe("ClaudeParser", () => {
     expect(compactionEvent?.preview).toBe("Context compacted");
     expect(compactionEvent?.tocLabel).toBe("Context compacted");
   });
+
+  it("extracts readable previews for Claude system subtype rows like turn_duration and stop_hook_summary", () => {
+    const parser = new ClaudeParser();
+    const text = [
+      JSON.stringify({
+        type: "system",
+        subtype: "turn_duration",
+        durationMs: 2940,
+        sessionId: "sess-1",
+      }),
+      JSON.stringify({
+        type: "system",
+        subtype: "stop_hook_summary",
+        hookCount: 2,
+        sessionId: "sess-1",
+      }),
+    ].join("\n");
+
+    const output = parser.parse(makeDiscoveredFile(), text);
+    expect(output.events).toHaveLength(2);
+    expect(output.events[0]?.eventKind).toBe("system");
+    expect(output.events[0]?.preview).toBe("Turn duration (2.9 s)");
+    expect(output.events[0]?.tocLabel).toBe("Turn duration (2.9 s)");
+    expect(output.events[1]?.preview).toBe("Stop hook summary (2 hooks)");
+  });
 });
