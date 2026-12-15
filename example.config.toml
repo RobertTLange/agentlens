@@ -109,7 +109,7 @@ name = "sakana_sessions"
 enabled = true
 roots = ["~/.sakana"]
 includeGlobs = ["sessions/*.jsonl"]
-excludeGlobs = []
+excludeGlobs = ["**/*.events.jsonl"]
 maxDepth = 4
 agentHint = "sakana"
 

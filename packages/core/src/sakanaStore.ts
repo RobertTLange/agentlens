@@ -68,9 +68,18 @@ export function isSakanaDbPath(filePath: string): boolean {
   return base === "sessions.db" || base === "sessions.db-wal";
 }
 
+export function isSakanaEventsSidecarPath(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, "/").toLowerCase();
+  return normalized.includes("/.sakana/sessions/") && normalized.endsWith(".events.jsonl");
+}
+
 export function isSakanaSessionTranscriptPath(filePath: string): boolean {
   const normalized = filePath.replace(/\\/g, "/").toLowerCase();
-  return normalized.endsWith(".jsonl") && /\/\.sakana\/sessions\/[^/]+\.jsonl$/.test(normalized);
+  return (
+    normalized.endsWith(".jsonl") &&
+    !normalized.endsWith(".events.jsonl") &&
+    /\/\.sakana\/sessions\/[^/]+\.jsonl$/.test(normalized)
+  );
 }
 
 export function clearSakanaStoreCache(): void {

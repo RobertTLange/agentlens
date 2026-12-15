@@ -156,7 +156,7 @@ describe("SakanaParser and metrics", () => {
         type: "message",
         ts: 1_797_326_614_500,
         role: "assistant",
-        content: "All fixed.",
+        content: 'All fixed.\n\n<!--pragma[@std/session-title] {"title":"Fix tests"}-->',
         response_id: "resp_1",
       }),
       JSON.stringify({
@@ -185,6 +185,7 @@ describe("SakanaParser and metrics", () => {
     const parser = new SakanaParser();
     const file = makeFile(transcriptPath, sakanaHome);
     expect(parser.canParse(file, jsonl)).toBeGreaterThanOrEqual(0.8);
+    expect(parser.canParse(makeFile(transcriptPath.replace(/\.jsonl$/, ".events.jsonl")), jsonl)).toBe(0);
 
     const parsed = parser.parse(file, jsonl);
     expect(parsed.agent).toBe("sakana");

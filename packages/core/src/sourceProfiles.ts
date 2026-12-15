@@ -90,7 +90,7 @@ export const DEFAULT_SOURCE_PROFILES: Record<string, SourceProfileConfig> = {
     enabled: true,
     roots: ["~/.sakana"],
     includeGlobs: ["sessions/*.jsonl"],
-    excludeGlobs: [],
+    excludeGlobs: ["**/*.events.jsonl"],
     maxDepth: 4,
     agentHint: "sakana",
   },

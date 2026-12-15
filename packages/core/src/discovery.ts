@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import fg from "fast-glob";
 import type { AgentKind, AppConfig, SessionLogDirectoryConfig } from "@agentlens/contracts";
-import { readSakanaSessions, resolveSakanaHome } from "./sakanaStore.js";
+import { isSakanaEventsSidecarPath, readSakanaSessions, resolveSakanaHome } from "./sakanaStore.js";
 import { expandHome, stableId } from "./utils.js";
 
 export interface DiscoveredTraceFile {
@@ -89,6 +89,7 @@ async function discoverProfile(config: AppConfig, profileName: string): Promise<
     for (const filePath of matches) {
       if (isInternalAgentLensTracePath(filePath)) continue;
       if (isAntigravityTranscriptFullPath(filePath)) continue;
+      if (isSakanaEventsSidecarPath(filePath)) continue;
       try {
         const fileStat = await stat(filePath);
         const id = stableId([filePath, String(fileStat.dev), String(fileStat.ino)]);
@@ -244,6 +245,7 @@ async function discoverSessionLogDirectories(config: AppConfig): Promise<Discove
     for (const filePath of matches) {
       if (isInternalAgentLensTracePath(filePath)) continue;
       if (isAntigravityTranscriptFullPath(filePath)) continue;
+      if (isSakanaEventsSidecarPath(filePath)) continue;
       const isSakanaIndexed = entry.logType === "sakana" && sakanaIndexedPaths.has(path.resolve(filePath));
       if (!isSakanaIndexed && !ownersOf(filePath).includes(entry)) continue;
       if (entry.logType === "claude" && isClaudeCompactionSidechainFile(filePath)) {

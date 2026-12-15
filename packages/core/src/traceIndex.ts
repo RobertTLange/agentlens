@@ -37,6 +37,7 @@ import { deriveSessionMetrics, type SessionUsagePoint } from "./metrics.js";
 import { redactEvents } from "./redaction.js";
 import {
   isSakanaDbPath,
+  isSakanaEventsSidecarPath,
   isSakanaSessionTranscriptPath,
   lookupSakanaSessionMeta,
   readSakanaSessionDirs,
@@ -1704,6 +1705,7 @@ export class TraceIndex extends EventEmitter {
   private async discoverSingleTraceFile(filePath: string, existingId?: string): Promise<DiscoveredTraceFile | null> {
     if (isInternalAgentLensTracePath(filePath)) return null;
     if (isAntigravityTranscriptFullPath(filePath)) return null;
+    if (isSakanaEventsSidecarPath(filePath)) return null;
     const normalizedPath = filePath.toLowerCase();
     const isJsonl = normalizedPath.endsWith(".jsonl");
     const isJson = normalizedPath.endsWith(".json");

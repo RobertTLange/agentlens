@@ -48,6 +48,12 @@ function formatAttachmentSummary(attachments: unknown[]): string {
   return `[attachments: ${names.join(", ")}]`;
 }
 
+const SESSION_TITLE_PRAGMA_PATTERN = /\n*<!--pragma\[@std\/session-title\][\s\S]*?-->\s*/g;
+
+function cleanAssistantContent(content: string): string {
+  return content.replace(SESSION_TITLE_PRAGMA_PATTERN, "").trim();
+}
+
 function enrichRawWithMeta(row: Record<string, unknown>, meta: SakanaSessionRow | null): Record<string, unknown> {
   if (!meta) return row;
   return {
@@ -69,6 +75,7 @@ export class SakanaParser implements TraceParser {
     const filePath = file.path.toLowerCase().replace(/\\/g, "/");
     const head = headText.toLowerCase();
 
+    if (filePath.endsWith(".events.jsonl")) return 0;
     if (filePath.includes("/.sakana/sessions/")) confidence += 0.55;
     else if (filePath.includes("/.sakana/")) confidence += 0.35;
     if (filePath.endsWith(".jsonl")) confidence += 0.1;
@@ -249,17 +256,18 @@ export class SakanaParser implements TraceParser {
           }
 
           const toolCalls = asArray(value.tool_calls);
-          if (content.trim()) {
+          const cleanedContent = cleanAssistantContent(content);
+          if (cleanedContent) {
             pushEvent({
               offset: rowOffset + 200,
               timestampMs,
               eventKind: "assistant",
               rawType: toolCalls.length === 0 ? "sakana_assistant" : "message",
               role: "assistant",
-              preview: normalizePreview(content),
-              textBlocks: [content],
-              tocLabel: normalizePreview(content),
-              searchChunks: ["assistant", content],
+              preview: normalizePreview(cleanedContent),
+              textBlocks: [cleanedContent],
+              tocLabel: normalizePreview(cleanedContent),
+              searchChunks: ["assistant", cleanedContent],
               raw: value,
             });
           }

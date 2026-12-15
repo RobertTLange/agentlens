@@ -100,8 +100,10 @@ describe("sakanaStore and discovery", () => {
 
     const indexedPath = sakanaTranscriptPath(projectA, "1797326612537-ca301fd0");
     const directPath = path.join(sakanaHome, "sessions", "1797326619999-11112222.jsonl");
+    const eventsSidecar = path.join(sakanaHome, "sessions", "1797326619999-11112222.events.jsonl");
     await writeFile(indexedPath, '{"type":"message","ts":1797326612537,"role":"user","content":"from repo"}\n', "utf8");
     await writeFile(directPath, '{"type":"message","ts":1797326619999,"role":"user","content":"from home"}\n', "utf8");
+    await writeFile(eventsSidecar, '{"type":"turn.started"}\n', "utf8");
 
     createSessionsDb(path.join(sakanaHome, "sessions.db"), [
       { id: "1797326612537-ca301fd0", project: projectA },
@@ -137,6 +139,7 @@ describe("sakanaStore and discovery", () => {
     expect(isSakanaDbPath(path.join(root, "sessions.db-wal"))).toBe(true);
     expect(isSakanaDbPath(path.join(root, "other.db"))).toBe(false);
     expect(isSakanaSessionTranscriptPath("/tmp/repo/.sakana/sessions/123-abcd.jsonl")).toBe(true);
+    expect(isSakanaSessionTranscriptPath("/tmp/repo/.sakana/sessions/123-abcd.events.jsonl")).toBe(false);
     expect(isSakanaSessionTranscriptPath("/tmp/repo/.codex/sessions/123.jsonl")).toBe(false);
   });
 });
