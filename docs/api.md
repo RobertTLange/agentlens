@@ -11,6 +11,7 @@ Base URL (default): `http://127.0.0.1:8787`
 | `GET /api/perf` | Index refresh timings, watcher stats, retention stats |
 | `GET /api/traces?agent=<name>&limit=<n>` | Trace summaries |
 | `GET /api/trace/:id` | Trace detail by trace id or session id (`limit`, `before`, `after`, `include_meta`, `include_usage`, `payload`) |
+| `GET /api/trace/:id/subagents` | Descendant subagent summaries linked under trace id or session id |
 | `GET /api/trace/:id/event/:eventId` | Full trace event by trace id/session id and event id (`include_meta`, `include_usage`) |
 | `GET /api/activity/day` | Daily activity bins + session/event aggregates |
 | `GET /api/activity/week` | Multi-day heatmap activity bins |

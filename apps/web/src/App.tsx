@@ -898,6 +898,31 @@ export function App(): JSX.Element {
     () => Object.fromEntries(traces.map((trace) => [trace.id, trace.tokenTotals])),
     [traces],
   );
+  const traceParentById = useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const trace of traces) {
+      const rootMaster = findRootMaster(fullSessionForest.byId, trace.id);
+      if (rootMaster && rootMaster.id !== trace.id) {
+        map[trace.id] = rootMaster.id;
+      }
+    }
+    return map;
+  }, [fullSessionForest.byId, traces]);
+  const traceLabelById = useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const trace of traces) {
+      const title = trace.title?.trim();
+      const project = trace.projectName?.trim();
+      map[trace.id] = title
+        ? project
+          ? `${project}: ${title}`
+          : title
+        : project
+          ? `${project} · ${trace.sessionId || trace.id}`
+          : trace.sessionId || trace.id;
+    }
+    return map;
+  }, [traces]);
   const { bindTraceRowRef, removeTraceRow } = useTraceRowReorderAnimation(renderedTraceIds, selectedId);
   const { bindItemRef: bindTocRowRef } = useListReorderAnimation<HTMLButtonElement>(tocRowIds, { resetKey: selectedId });
   const composerInputRef = useRef<HTMLInputElement | null>(null);
@@ -3079,6 +3104,8 @@ export function App(): JSX.Element {
           startup={startup}
           traceAgentById={traceAgentById}
           traceTokenTotalsById={traceTokenTotalsById}
+          traceParentById={traceParentById}
+          traceLabelById={traceLabelById}
           selectedHeatmapMetric={selectedHeatmapMetric}
           selectedHeatmapColor={selectedHeatmapColor}
           onSelectHeatmapMetric={setSelectedHeatmapMetric}

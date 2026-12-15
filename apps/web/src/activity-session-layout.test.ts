@@ -40,4 +40,29 @@ describe("activity session layout", () => {
     expect(tied.segments.find((segment) => segment.traceId === "a")?.laneIndex).toBe(0);
     expect(buildSessionSegments([], undefined).laneCount).toBe(1);
   });
+
+  it("collapses subagent lanes into their master session when groupByParentById is provided", () => {
+    const sampleRows = rows([
+      ["master", "sub-1", "sub-2"],
+      ["master", "sub-1"],
+      ["sub-2"],
+    ]);
+    const separate = buildSessionSegments(sampleRows, { master: "claude", "sub-1": "claude", "sub-2": "claude" });
+    expect(separate.laneCount).toBe(3);
+
+    const grouped = buildSessionSegments(
+      sampleRows,
+      { master: "claude", "sub-1": "claude", "sub-2": "claude" },
+      { groupByParentById: { "sub-1": "master", "sub-2": "master" } },
+    );
+    expect(grouped.laneCount).toBe(1);
+    expect(grouped.segments).toHaveLength(1);
+    expect(grouped.segments[0]).toMatchObject({
+      traceId: "master",
+      startIndex: 0,
+      endIndex: 2,
+      laneIndex: 0,
+      groupedSubagentCount: 2,
+    });
+  });
 });

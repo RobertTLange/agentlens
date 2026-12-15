@@ -5645,3 +5645,12 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
   color: var(--selected-ink);
   font-weight: 600;
 }
+
+.activity-subagent-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.67rem;
+  color: var(--secondary-ink);
+  cursor: pointer;
+}
