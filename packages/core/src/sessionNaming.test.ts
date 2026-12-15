@@ -256,8 +256,9 @@ describe("sessionNaming", () => {
         makeEvent({ index: 1, eventKind: "user", textBlocks: ["Update AGENTS.md with Berlin time"] }),
         makeEvent({ index: 2, eventKind: "user", textBlocks: ["Improve loop summaries and timeline TOC"] }),
         makeEvent({ index: 3, eventKind: "user", textBlocks: ["yes, please."] }),
+        makeEvent({ index: 4, eventKind: "user", textBlocks: ["[Request interrupted by user for tool use]"] }),
         makeEvent({
-          index: 4,
+          index: 5,
           eventKind: "tool_use",
           toolName: "edit_file",
           toolArgsText: JSON.stringify({ Path: "/Users/rob/Dropbox/projects/agentlens/apps/web/src/TraceTree.tsx" }),

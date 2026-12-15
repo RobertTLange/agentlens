@@ -59,6 +59,13 @@ describe("event-preview", () => {
       toolArgsText: JSON.stringify({ CommandLine: "npm test -- --run\necho done" }),
     });
     expect(extractToolArgSnippet(bashEv)).toBe("npm test -- --run");
+
+    const truncatedEv = makeEvent({
+      eventKind: "tool_use",
+      toolName: "Bash",
+      toolArgsText: '{"command":"git status --short && npm test -- --run',
+    });
+    expect(extractToolArgSnippet(truncatedEv)).toBe("git status --short && npm test -- --run");
   });
 
   it("summarizes a tool-heavy loop with tool targets and error badges", () => {

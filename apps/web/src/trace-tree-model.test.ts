@@ -176,4 +176,15 @@ describe("trace tree", () => {
     expect(buildTraceTree(rows)).toHaveLength(4);
     expect(buildTraceTree([])).toEqual([]);
   });
+
+  it("groups Claude events under their user turn when parentEventId is an unresolved message UUID", () => {
+    const rows = [
+      event("u-1", 1, { eventKind: "user", parentEventId: "prev-uuid" }),
+      event("r-1", 2, { eventKind: "reasoning", parentEventId: "uuid-1", parentToolUseId: "uuid-1" }),
+      event("a-1", 3, { eventKind: "assistant", parentEventId: "uuid-2" }),
+    ];
+    const roots = buildTraceTree(rows);
+    expect(roots.map((node) => node.event.eventId)).toEqual(["u-1"]);
+    expect(roots[0]?.children.map((node) => node.event.eventId)).toEqual(["r-1", "a-1"]);
+  });
 });

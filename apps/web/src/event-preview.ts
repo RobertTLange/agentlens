@@ -102,6 +102,23 @@ export function normalizeShortToolName(rawName: string): string {
   return trimmed;
 }
 
+function extractTruncatedJsonField(rawArgs: string, keys: readonly string[]): string {
+  for (const key of keys) {
+    const pattern = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`);
+    const match = pattern.exec(rawArgs);
+    if (!match?.[1]) continue;
+    const unescaped = match[1]
+      .replace(/\\n/g, " ")
+      .replace(/\\r/g, " ")
+      .replace(/\\t/g, " ")
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, "\\")
+      .trim();
+    if (unescaped) return unescaped;
+  }
+  return "";
+}
+
 export function extractToolArgSnippet(event: NormalizedEvent, maxLength = 72): string {
   const rawArgs = event.toolArgsText?.trim();
   if (rawArgs) {
@@ -130,7 +147,10 @@ export function extractToolArgSnippet(event: NormalizedEvent, maxLength = 72): s
           }
         }
       } catch {
-        /* Fall through to plain text preview. */
+        const truncatedPath = extractTruncatedJsonField(rawArgs, TOOL_ARG_PATH_KEYS);
+        if (truncatedPath) return collapseSingleLine(compactFilePath(truncatedPath), maxLength);
+        const truncatedText = extractTruncatedJsonField(rawArgs, TOOL_ARG_TEXT_KEYS);
+        if (truncatedText) return collapseSingleLine(truncatedText, maxLength);
       }
     }
     return collapseSingleLine(rawArgs, maxLength);

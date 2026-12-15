@@ -177,4 +177,45 @@ describe("ClaudeParser", () => {
     expect(output.events[0]?.timestampMs).toBe(Date.parse("2026-12-15T18:00:00.000Z"));
     expect(output.events[1]?.timestampMs).toBeNull();
   });
+
+  it("keeps parentUuid in parentEventId without polluting parentToolUseId", () => {
+    const parser = new ClaudeParser();
+    const text = [
+      JSON.stringify({
+        type: "user",
+        uuid: "u-1",
+        parentUuid: "prev-0",
+        sessionId: "sess-1",
+        message: { role: "user", content: "Fix sidebar" },
+      }),
+      JSON.stringify({
+        type: "assistant",
+        uuid: "a-1",
+        parentUuid: "u-1",
+        sessionId: "sess-1",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "On it." }],
+        },
+      }),
+      JSON.stringify({
+        type: "assistant",
+        uuid: "a-2",
+        parentUuid: "a-1",
+        parent_tool_use_id: "toolu_parent_1",
+        sessionId: "sess-1",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "Subagent reply." }],
+        },
+      }),
+    ].join("\n");
+
+    const output = parser.parse(makeDiscoveredFile(), text);
+    expect(output.events).toHaveLength(3);
+    expect(output.events[0]?.parentEventId).toBe("prev-0");
+    expect(output.events[0]?.parentToolUseId).toBe("");
+    expect(output.events[1]?.parentToolUseId).toBe("");
+    expect(output.events[2]?.parentToolUseId).toBe("toolu_parent_1");
+  });
 });

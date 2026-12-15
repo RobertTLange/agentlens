@@ -156,7 +156,7 @@ export function buildTraceTree(events: NormalizedEvent[]): TraceTreeNode[] {
     // fall back to chronological user-turn grouping.
     const hasUnattachableRecordedParent =
       (explicitParentNode !== undefined && !(explicitParentNode.event.traceId === event.traceId && explicitParentNode.event.index < event.index)) ||
-      (Boolean(event.parentToolUseId) && !toolParentNode);
+      (Boolean(event.parentToolUseId) && event.parentToolUseId !== event.parentEventId && !toolParentNode);
     if (parent && parent !== node && parent.event.traceId === event.traceId && parent.event.index < event.index) {
       parent.children.push(node);
     } else if (!hasUnattachableRecordedParent && event.eventKind !== "user" && turn && turn !== node && turn.event.traceId === event.traceId) {

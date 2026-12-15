@@ -32,6 +32,7 @@ const TITLE_MAX_CHARS = 84;
 const ACTION_MAX_CHARS = 72;
 const TRIVIAL_CONFIRMATION_PATTERN =
   /^(?:yes|yeah|yep|yup|no|nope|ok|okay|sure|thanks|thank you|thx|go ahead|proceed|continue|do it|looks good|sounds good|lgtm|please|yes,?\s*please|please do|approved|confirm|done|great|nice)[\s.!?,]*$/i;
+const SYNTHETIC_USER_MARKER_PATTERN = /^\[Request interrupted by user[^\]]*\]$/i;
 const GENERIC_FILENAMES = new Set(["index.ts", "index.tsx", "index.js", "index.jsx", "main.ts", "main.py", "mod.rs", "transcript.jsonl", "styles.css"]);
 const SAKANA_TITLE_PRAGMA_PATTERN = /<!--\s*pragma\[@std\/session-title\]\s*(\{[\s\S]*?\})\s*-->/g;
 const USER_REQUEST_BLOCK_PATTERN = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/;
@@ -328,7 +329,7 @@ function latestUserPromptFromEvents(
       ? event.textBlocks.join("\n")
       : event.preview;
     const cleaned = cleanSingleLineTitle(rawText);
-    if (!cleaned) continue;
+    if (!cleaned || SYNTHETIC_USER_MARKER_PATTERN.test(cleaned)) continue;
     const norm = normalizeForComparison(cleaned);
     if (norm !== lastSeenNormalized) {
       distinctUserCount += 1;
@@ -353,7 +354,7 @@ function latestUserPromptFromEvents(
     }
 
     const cleaned = cleanSingleLineTitle(rawText);
-    if (!cleaned) continue;
+    if (!cleaned || SYNTHETIC_USER_MARKER_PATTERN.test(cleaned)) continue;
     const norm = normalizeForComparison(cleaned);
     if (norm === normalizedTitle || (normalizedInitial && norm === normalizedInitial)) {
       if (rawType !== "last prompt" && distinctUserCount <= 1) return "";
