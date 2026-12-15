@@ -13,6 +13,7 @@ function makeAgentCounts(overrides: Partial<Record<AgentKind, number>> = {}): Re
     gemini: overrides.gemini ?? 0,
     antigravity: overrides.antigravity ?? 0,
     pi: overrides.pi ?? 0,
+    sakana: overrides.sakana ?? 0,
     unknown: overrides.unknown ?? 0,
   };
 }

@@ -14,10 +14,11 @@ import type {
   TraceSummary,
 } from "@agentlens/contracts";
 import type { TraceIndex } from "./traceIndex.js";
+import { resolveSakanaPath } from "./sakanaStore.js";
 import { asArray, asRecord, asString, expandHome, nowMs } from "./utils.js";
 
-const AGENT_ORDER: AgentKind[] = ["claude", "codex", "cursor", "opencode", "gemini", "antigravity", "pi", "unknown"];
-const SUPPORTED_DETECTOR_AGENTS = new Set<AgentKind>(["codex", "claude"]);
+const AGENT_ORDER: AgentKind[] = ["claude", "codex", "cursor", "opencode", "gemini", "antigravity", "pi", "sakana", "unknown"];
+const SUPPORTED_DETECTOR_AGENTS = new Set<AgentKind>(["codex", "claude", "sakana"]);
 const SKILL_PATH_PATTERN = /(?:^|[\\/])skills[\\/](?:(?!SKILL\.md\b)[^\\/]+[\\/])*([^\\/]+)[\\/]SKILL\.md\b/g;
 
 export interface BuildAnalysisOptions {
@@ -128,7 +129,7 @@ function normalizeSkillRoots(roots: string[]): string[] {
   const seen = new Set<string>();
   const normalized: string[] = [];
   for (const root of roots) {
-    const expanded = path.resolve(expandHome(root));
+    const expanded = path.resolve(resolveSakanaPath(root));
     if (seen.has(expanded)) continue;
     seen.add(expanded);
     normalized.push(expanded);
@@ -229,6 +230,15 @@ function inferredSkillSourceTexts(event: NormalizedEvent): string[] {
 function extractExplicitSkills(event: NormalizedEvent): string[] {
   const names: string[] = [];
   const seenMatches = new Set<string>();
+  const toolName = (event.toolName || event.functionName).trim();
+  if (event.eventKind === "tool_use" && toolName === "read_skill") {
+    const args = parseJsonObject(event.toolArgsText);
+    const skillName = asString(args.id || args.name || args.skill).trim();
+    if (isValidSkillName(skillName)) {
+      seenMatches.add(`${skillName}\0tool:read_skill`);
+      names.push(skillName);
+    }
+  }
   for (const source of skillPathSourceTexts(event)) {
     if (!source.includes("SKILL.md") || !source.includes("skills")) continue;
     SKILL_PATH_PATTERN.lastIndex = 0;
@@ -369,9 +379,18 @@ function extractClaudeTaskRoles(event: NormalizedEvent): string[] {
   return [asString(input.subagent_type || input.agent_type || input.agentType).trim() || "task"];
 }
 
+function extractSakanaSubagentRoles(event: NormalizedEvent): string[] {
+  if (event.eventKind !== "tool_use") return [];
+  const toolName = (event.toolName || event.functionName).trim();
+  if (toolName !== "spawn_sub_agent" && toolName !== "run_sub_agent") return [];
+  const args = parseJsonObject(event.toolArgsText);
+  return [asString(args.name || args.agent_type || args.agentType).trim() || "subagent"];
+}
+
 function extractSubagentSpawns(event: NormalizedEvent, agent: AgentKind): string[] {
   if (agent === "codex") return extractCodexSpawnAgentRoles(event);
   if (agent === "claude") return extractClaudeTaskRoles(event);
+  if (agent === "sakana") return extractSakanaSubagentRoles(event);
   return [];
 }
 

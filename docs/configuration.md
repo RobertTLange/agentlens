@@ -95,7 +95,7 @@ The Analysis tab and `agentlens analysis` command derive skill and subagent usag
 
 ```toml
 [analysis]
-skillRoots = ["~/.codex/skills", "~/.claude/skills"]
+skillRoots = ["~/.codex/skills", "~/.claude/skills", "~/.sakana/skills"]
 topSessionLimit = 20
 ```
 

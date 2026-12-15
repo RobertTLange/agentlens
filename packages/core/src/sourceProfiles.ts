@@ -8,6 +8,7 @@ export const DEFAULT_SESSION_LOG_DIRECTORIES: SessionLogDirectoryConfig[] = [
   { directory: "~/.gemini", logType: "gemini" },
   { directory: "~/.gemini/antigravity-cli", logType: "antigravity" },
   { directory: "~/.pi", logType: "pi" },
+  { directory: "~/.sakana", logType: "sakana" },
   { directory: "~/.local/share/opencode", logType: "opencode" },
 ];
 
@@ -83,6 +84,15 @@ export const DEFAULT_SOURCE_PROFILES: Record<string, SourceProfileConfig> = {
     excludeGlobs: [],
     maxDepth: 8,
     agentHint: "pi",
+  },
+  sakana_sessions: {
+    name: "sakana_sessions",
+    enabled: true,
+    roots: ["~/.sakana"],
+    includeGlobs: ["sessions/*.jsonl"],
+    excludeGlobs: ["**/*.events.jsonl"],
+    maxDepth: 4,
+    agentHint: "sakana",
   },
 };
 
@@ -172,7 +182,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     },
   },
   analysis: {
-    skillRoots: ["~/.codex/skills", "~/.claude/skills"],
+    skillRoots: ["~/.codex/skills", "~/.claude/skills", "~/.sakana/skills"],
     topSessionLimit: 20,
     cachePath: "~/.agentlens/analysis-cache.json",
   },

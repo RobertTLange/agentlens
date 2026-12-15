@@ -2147,7 +2147,7 @@ export function App(): JSX.Element {
               {deepLinkWarning}
             </div>
           )}
-          <p>Live observability for your Codex, Claude, Cursor, Gemini, OpenCode and Pi agent sessions.</p>
+          <p>Live observability for your Codex, Claude, Cursor, Gemini, Antigravity, OpenCode, Pi, and Sakana Code agent sessions.</p>
         </div>
         <div className="hero-right">
           <div className="hero-metrics">

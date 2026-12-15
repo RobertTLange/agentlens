@@ -34,6 +34,7 @@
   --agent-border-gemini: #db2777;
   --agent-border-antigravity: #dc2626;
   --agent-border-pi: #0f766e;
+  --agent-border-sakana: #ea580c;
   --agent-border-unknown: #64748b;
   --agent-border-none: #94a3b8;
   --activity-week-level-0: #ffffff;
@@ -2433,6 +2434,7 @@ body {
 .activity-legend-swatch.agent-border-gemini { border-color: var(--agent-border-gemini); }
 .activity-legend-swatch.agent-border-antigravity { border-color: var(--agent-border-antigravity); }
 .activity-legend-swatch.agent-border-pi { border-color: var(--agent-border-pi); }
+.activity-legend-swatch.agent-border-sakana { border-color: var(--agent-border-sakana); }
 .activity-legend-swatch.agent-border-unknown { border-color: var(--agent-border-unknown); }
 
 .activity-legend-empty-swatch {
@@ -2626,6 +2628,10 @@ body {
 
 .activity-session-segment.agent-border-pi {
   border-color: var(--agent-border-pi);
+}
+
+.activity-session-segment.agent-border-sakana {
+  border-color: var(--agent-border-sakana);
 }
 
 .activity-session-segment.agent-border-unknown {
@@ -3799,6 +3805,10 @@ body {
 
 .analysis-agent-card.kind-pi {
   border-top-color: var(--agent-border-pi);
+}
+
+.analysis-agent-card.kind-sakana {
+  border-top-color: var(--agent-border-sakana);
 }
 
 .analysis-agent-head,

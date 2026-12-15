@@ -1,4 +1,13 @@
-export type AgentKind = "claude" | "codex" | "cursor" | "opencode" | "gemini" | "antigravity" | "pi" | "unknown";
+export type AgentKind =
+  | "claude"
+  | "codex"
+  | "cursor"
+  | "opencode"
+  | "gemini"
+  | "antigravity"
+  | "pi"
+  | "sakana"
+  | "unknown";
 
 export type EventKind =
   | "system"

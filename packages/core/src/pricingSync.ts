@@ -16,6 +16,7 @@ const CANONICAL_PROVIDER_ORDER = [
   "minimax",
   "moonshotai",
   "perplexity",
+  "sakana",
   "upstage",
   "zai",
   "zhipuai",
@@ -49,6 +50,47 @@ const ANTHROPIC_OVERRIDES: Readonly<Record<string, Partial<CostModelRate>>> = {
     longContextCachedCreate1hPer1MUsd: 1,
   },
 };
+
+// Official Sakana Code Fugu rates (fallback when models.dev does not list sakana).
+const SAKANA_FALLBACK_RATES: ReadonlyArray<CostModelRate> = [
+  {
+    model: "fugu-max",
+    inputPer1MUsd: 1,
+    outputPer1MUsd: 4.5,
+    cachedReadPer1MUsd: 0.1,
+    cachedCreatePer1MUsd: 0,
+    reasoningOutputPer1MUsd: 0,
+    contextWindowTokens: 1_000_000,
+  },
+  {
+    model: "fugu-max-v2.0",
+    inputPer1MUsd: 1,
+    outputPer1MUsd: 4.5,
+    cachedReadPer1MUsd: 0.1,
+    cachedCreatePer1MUsd: 0,
+    reasoningOutputPer1MUsd: 0,
+    contextWindowTokens: 1_000_000,
+  },
+  {
+    model: "fugu-max-v1.0",
+    inputPer1MUsd: 2,
+    outputPer1MUsd: 6,
+    cachedReadPer1MUsd: 0.25,
+    cachedCreatePer1MUsd: 0,
+    reasoningOutputPer1MUsd: 0,
+    contextWindowTokens: 1_000_000,
+  },
+];
+
+const SAKANA_FALLBACK_CONTEXT_WINDOWS: ReadonlyArray<ModelContextWindow> = [
+  { model: "fugu-jrp", contextWindowTokens: 1_000_000 },
+  { model: "fugu-max", contextWindowTokens: 1_000_000 },
+  { model: "fugu-max-v1.0", contextWindowTokens: 1_000_000 },
+  { model: "fugu-max-v2.0", contextWindowTokens: 1_000_000 },
+  { model: "fugu-ultra-v1.0", contextWindowTokens: 1_000_000 },
+  { model: "fugu-ultra-v1.1", contextWindowTokens: 1_000_000 },
+  { model: "fugu-ultra-v2.0", contextWindowTokens: 1_000_000 },
+];
 
 export interface PricingCatalog {
   fetchedAt: string;
@@ -254,9 +296,22 @@ export function buildPricingCatalog(sourceApi: unknown, fetchedAt = new Date().t
     }
   }
 
+  for (const fallback of SAKANA_FALLBACK_RATES) {
+    const { model: rawModel, ...rest } = fallback;
+    for (const key of [rawModel, `sakana/${rawModel}`]) {
+      addRate(rateByModel, key, rest);
+      addContextWindow(contextByModel, key, rest.contextWindowTokens);
+    }
+  }
+  for (const entry of SAKANA_FALLBACK_CONTEXT_WINDOWS) {
+    for (const key of [entry.model, `sakana/${entry.model}`]) {
+      addContextWindow(contextByModel, key, entry.contextWindowTokens);
+    }
+  }
+
   return {
     fetchedAt,
-    sources: [DEFAULT_MODELS_DEV_URL, "local Anthropic cache-tier overrides"],
+    sources: [DEFAULT_MODELS_DEV_URL, "local Anthropic cache-tier overrides", "local Sakana Fugu fallback rates"],
     modelRates: Array.from(rateByModel.values()).sort((left, right) => compareText(left.model, right.model)),
     contextWindows: Array.from(contextByModel.values()).sort((left, right) => compareText(left.model, right.model)),
   };

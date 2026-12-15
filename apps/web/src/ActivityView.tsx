@@ -55,9 +55,10 @@ const AGENT_LEGEND_ITEMS: Array<{ label: string; className: string }> = [
   { label: "gemini", className: "agent-border-gemini" },
   { label: "antigravity", className: "agent-border-antigravity" },
   { label: "pi", className: "agent-border-pi" },
+  { label: "sakana", className: "agent-border-sakana" },
   { label: "unknown", className: "agent-border-unknown" },
 ];
-const AGENT_TOOLTIP_ORDER: AgentKind[] = ["codex", "claude", "cursor", "opencode", "gemini", "antigravity", "pi", "unknown"];
+const AGENT_TOOLTIP_ORDER: AgentKind[] = ["codex", "claude", "cursor", "opencode", "gemini", "antigravity", "pi", "sakana", "unknown"];
 const HEATMAP_METRIC_OPTIONS: Array<{ value: ActivityHeatmapMetric; label: string }> = [
   { value: "sessions", label: "Sessions" },
   { value: "output_tokens", label: "Output Tokens" },

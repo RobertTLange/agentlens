@@ -10,7 +10,7 @@ import {
   type AnalysisSubagentBarRow,
 } from "./analysis-view-model.js";
 
-const AGENT_OPTIONS: Array<AgentKind | ""> = ["", "codex", "claude", "cursor", "gemini", "antigravity", "opencode", "pi", "unknown"];
+const AGENT_OPTIONS: Array<AgentKind | ""> = ["", "codex", "claude", "cursor", "gemini", "antigravity", "opencode", "pi", "sakana", "unknown"];
 const SINCE_OPTIONS = ["", "24h", "7d", "30d", "custom"] as const;
 const DEFAULT_SINCE_MODE: (typeof SINCE_OPTIONS)[number] = "7d";
 
@@ -273,7 +273,7 @@ export function AnalysisView({ onInspectTrace }: AnalysisViewProps): JSX.Element
       {error && <div className="hero-warning mono">{error}</div>}
       {loading && !analysis && !error && <LoadingPanel since={since} />}
       {noTraces && <div className="empty">No sessions indexed</div>}
-      {noSupported && <div className="empty">No Codex or Claude sessions available for v1 analysis</div>}
+      {noSupported && <div className="empty">No Codex, Claude, or Sakana sessions available for v1 analysis</div>}
       {noObserved && !noTraces && <div className="empty">No skills or subagents observed</div>}
 
       {analysis && (
@@ -291,7 +291,7 @@ export function AnalysisView({ onInspectTrace }: AnalysisViewProps): JSX.Element
               <section className="analysis-overview" aria-label="Analysis overview">
                 <div className="analysis-section-title">
                   <h2>Analysis overview</h2>
-                  <span className="mono">detectors: codex, claude</span>
+                  <span className="mono">detectors: codex, claude, sakana</span>
                 </div>
                 <div className="analysis-overview-grid">
                   {dashboard.overview.map((metric) => (
@@ -515,7 +515,7 @@ export function AnalysisView({ onInspectTrace }: AnalysisViewProps): JSX.Element
           </section>
 
           <section className="analysis-coverage-note mono">
-            Supported detectors: codex, claude. Other source agents are scanned and marked unsupported for v1-specific detection.
+            Supported detectors: codex, claude, sakana. Other source agents are scanned and marked unsupported for v1-specific detection.
           </section>
         </>
       )}

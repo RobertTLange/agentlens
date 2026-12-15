@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [TBD]
 ### Added
+- Sakana Code (`sakana`) support across discovery, parsing, incremental live watching, metrics/pricing, analysis, CLI, and web UI. Sessions are discovered from `$SAKANA_HOME/sessions.db` (default `~/.sakana/sessions.db`) across workspace `<project>/.sakana/sessions/<id>.jsonl` transcripts, with Fugu Max fallback pricing and 1M context windows, resume-safe token usage deltas, and `read_skill` (`~/.sakana/skills`) / sub-agent analysis detection. (#42)
 - Antigravity sessions now show tokens, model share, context use and cost, read from the model and token counts that Antigravity CLI 1.5 writes on each response row. A model id with a reasoning effort suffix (`gemini-4-hydrogen-high`) is priced as the model itself.
 
 ### Changed

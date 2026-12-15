@@ -61,6 +61,7 @@ describe("trace index", () => {
       { directory: "~/.gemini", logType: "gemini" },
       { directory: "~/.gemini/antigravity-cli", logType: "antigravity" },
       { directory: "~/.pi", logType: "pi" },
+      { directory: "~/.sakana", logType: "sakana" },
       { directory: "~/.local/share/opencode", logType: "opencode" },
     ]);
   });
@@ -79,6 +80,7 @@ describe("trace index", () => {
       { directory: "~/.gemini", logType: "gemini" },
       { directory: "~/.gemini/antigravity-cli", logType: "antigravity" },
       { directory: "~/.pi", logType: "pi" },
+      { directory: "~/.sakana", logType: "sakana" },
     ]);
   });
 
@@ -96,6 +98,7 @@ describe("trace index", () => {
       { directory: "~/.gemini", logType: "gemini" },
       { directory: "~/.gemini/antigravity-cli", logType: "antigravity" },
       { directory: "~/.pi", logType: "pi" },
+      { directory: "~/.sakana", logType: "sakana" },
     ]);
   });
 

@@ -5,7 +5,7 @@
 <h1 align="center">AgentLens</h1>
 
 <p align="center">
-  Local observability for Codex, Claude, Cursor, Gemini, Pi, and OpenCode sessions.
+  Local observability for Codex, Claude, Cursor, Gemini, Antigravity, Pi, Sakana Code, and OpenCode sessions.
 </p>
 
 <p align="center">
@@ -87,7 +87,7 @@ node -e 'const p=process.argv[1]; console.log(`http://localhost:8787/trace-file/
 
 ## What You Get
 
-- Unified ingestion for Codex, Claude, Cursor, Gemini, Pi, OpenCode.
+- Unified ingestion for Codex, Claude, Cursor, Gemini, Antigravity, Pi, Sakana Code, OpenCode.
 - Live web UI + CLI + HTTP API on one local index.
 - Session activity state (`running`, `waiting_input`, `idle`).
 - Activity Overview in web UI:
