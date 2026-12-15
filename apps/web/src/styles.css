@@ -6,7 +6,8 @@
   --ink: #0f172a;
   --panel: #ffffff;
   --surface: #f8fafc;
-  --line: #e2e7ef;
+  --line: #d2dae6;
+  --line-strong: #bac5d6;
   --border: var(--line);
   --text: var(--ink);
   --muted: #475569;
@@ -67,7 +68,8 @@
   --pulse-bg: rgba(45, 212, 191, 0.12);
   --surface: #141414;
   --surface-raised: #1c1c1c;
-  --line: #303030;
+  --line: #383838;
+  --line-strong: #4c4c4c;
   --muted: #b8b8b8;
   --secondary-ink: #d6d6d6;
   --subtle-ink: #999999;
@@ -5321,4 +5323,51 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Crisper borders on rounded panels, cards, inputs, and pills across light and dark themes. */
+:is(
+  .panel,
+  .search,
+  .trace-input-field,
+  .trace-tree-vitals,
+  .session-filter-pill,
+  .trace-project-pill,
+  .trace-focus-action,
+  .trace-tree-loop-badge,
+  .hero-pill,
+  .hero-status,
+  .sort-toggle,
+  .toc-details-button,
+  .event-kind-filter-trigger,
+  .theme-toggle,
+  .rag-select,
+  .analysis-select,
+  .activity-panel .activity-head-select,
+  .detail-summary-card,
+  .event-card,
+  .activity-day-panel,
+  .activity-week-heatmap,
+  .activity-year-heatmap,
+  .rag-summary-card,
+  .rag-result-card,
+  .analysis-card
+) {
+  border-color: var(--line-strong);
+}
+
+.panel {
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.045);
+}
+
+:root[data-theme="dark"] .panel {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+.trace-tree-row:has(.trace-tree-usage) {
+  border: 1px solid var(--line);
+}
+
+.trace-tree-row.active:has(.trace-tree-usage) {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line-strong));
 }
