@@ -156,4 +156,26 @@ describe("activity year heatmap model", () => {
     expect(model.maxHeatmapValue).toBe(2.0);
     expect(marchFirst).toMatchObject({ heatmapValue: 2.0, level: 4 });
   });
+
+  it("ignores prior-year days when computing calendar-year maxima and intensity levels", () => {
+    const year = makeYearFixture();
+    year.startDateLocal = "2025-12-31";
+    year.days.unshift({
+      dateLocal: "2025-12-31",
+      windowStartMs: Date.parse("2025-12-31T00:00:00.000Z"),
+      windowEndMs: Date.parse("2026-01-01T00:00:00.000Z"),
+      totalSessionsInWindow: 100,
+      heatmapValue: 100,
+      peakConcurrentSessions: 50,
+      peakConcurrentAtMs: Date.parse("2025-12-31T12:00:00.000Z"),
+      totalEventCount: 500,
+    });
+
+    const model = buildActivityYearHeatmapModel(year);
+    const marchFirst = model.cells.find((cell) => cell.dateLocal === "2026-03-01");
+
+    expect(model.maxDailySessions).toBe(4);
+    expect(model.maxHeatmapValue).toBe(4);
+    expect(marchFirst?.level).toBe(4);
+  });
 });

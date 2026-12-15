@@ -269,13 +269,19 @@ function appendLatestEventsToTracePage(page: TracePage, latestEvents: TracePage[
     changed = true;
   }
   if (!changed) return page;
-  const events = sortTimelineItems(Array.from(existingById.values()), "first-latest");
+  const events = Array.from(existingById.values()).sort((a, b) => a.index - b.index);
+  let lastEventTs = page.summary.lastEventTs;
+  for (const event of latestEvents) {
+    if (event.timestampMs !== null && (lastEventTs === null || event.timestampMs > lastEventTs)) {
+      lastEventTs = event.timestampMs;
+    }
+  }
   return {
     ...page,
     summary: {
       ...page.summary,
       eventCount: Math.max(page.summary.eventCount, events.length),
-      lastEventTs: events[events.length - 1]?.timestampMs ?? page.summary.lastEventTs,
+      lastEventTs,
     },
     events,
     toc: events.map((event) => ({
@@ -296,7 +302,7 @@ function buildOptimisticTracePage(
   includeMeta: boolean,
 ): TracePage {
   const visibleEvents = includeMeta ? latestEvents : latestEvents.filter((event) => event.eventKind !== "meta");
-  const events = sortTimelineItems(visibleEvents, "first-latest");
+  const events = [...visibleEvents].sort((a, b) => a.index - b.index);
   return {
     summary,
     events,
@@ -473,6 +479,7 @@ export function App(): JSX.Element {
   const [tocQuery, setTocQuery] = useState("");
   const [selectedEventId, setSelectedEventId] = useState("");
   const [inspectorStep, setInspectorStep] = useState<InspectorEventGroup | null>(null);
+  const [detailsModalOpen, setDetailsModalOpen] = useState(false);
   const [inspectorPage, setInspectorPage] = useState<TracePage | null>(null);
   const [inspectorRefreshing, setInspectorRefreshing] = useState(false);
   const [inspectorRefreshError, setInspectorRefreshError] = useState("");
@@ -681,7 +688,7 @@ export function App(): JSX.Element {
     () => groupInspectorEvents(inspectorPage?.events ?? []),
     [inspectorPage?.events],
   );
-  const inspectorTree = useMemo(() => buildAgentLoopTree(inspectorPage?.events ?? []), [inspectorPage?.events]);
+  const inspectorTree = useMemo(() => buildAgentLoopTree(inspectorVisibleEvents), [inspectorVisibleEvents]);
   const inspectorMeasurements = useMemo(() => traceTreeMeasurements(inspectorTree), [inspectorTree]);
   const inspectorGroupMeasurement = useMemo(() => {
     for (const root of inspectorTree) {
@@ -1939,6 +1946,7 @@ export function App(): JSX.Element {
     inspectorDialogRef.current?.close();
     setInspectorStep(null);
     setInspectorPage(null);
+    setDetailsModalOpen(false);
     setInspectorRefreshing(false);
     setInspectorRefreshError("");
   }, [selectedId, activeView]);
@@ -1953,6 +1961,7 @@ export function App(): JSX.Element {
       setInspectorRefreshing(false);
       setInspectorRefreshError("");
     }
+    setDetailsModalOpen(false);
     const groups = inspectorDialogRef.current?.open ? inspectorEventGroups : groupInspectorEvents(source!.events);
     const group = groups.find(item => item.event.eventId === eventId || item.call?.eventId === eventId || item.result?.eventId === eventId);
     setInspectorStep({ ...group, event });
@@ -2014,8 +2023,9 @@ export function App(): JSX.Element {
     if (updated.result) void loadExpandedEvent(updated.result.eventId);
   }, [inspectorEventGroups, inspectorStep, loadExpandedEvent]);
 
-  const refreshInspector = useCallback(async (forceReplace = false): Promise<void> => {
-    if (!inspectorPage || inspectorRefreshing) return;
+  const refreshInspector = useCallback(async (options: { mode?: "append" | "replace" } = {}): Promise<void> => {
+    const mode = options.mode ?? "append";
+    if (!inspectorPage || (mode !== "replace" && inspectorRefreshing)) return;
     const snapshot = inspectorPage;
     const request = ++inspectorRefreshRequestRef.current;
     setInspectorRefreshing(true);
@@ -2026,7 +2036,7 @@ export function App(): JSX.Element {
         : `${API}/api/trace/${encodeURIComponent(snapshot.summary.id)}?limit=${TRACE_DETAIL_EVENT_LIMIT}&include_meta=${includeMeta ? "1" : "0"}&include_usage=1&payload=${TRACE_DETAIL_PAYLOAD}`);
       if (request !== inspectorRefreshRequestRef.current || !inspectorDialogRef.current?.open) return;
       if (fresh.summary.id !== snapshot.summary.id) throw new Error("Refresh returned a different session.");
-      if (forceReplace) {
+      if (mode === "replace") {
         setInspectorPage(fresh);
       } else {
         const merged = appendLatestEventsToTracePage(snapshot, fresh.events);
@@ -2044,7 +2054,7 @@ export function App(): JSX.Element {
     if (prevIncludeMetaForDrawerRef.current === includeMeta) return;
     prevIncludeMetaForDrawerRef.current = includeMeta;
     if (inspectorDialogRef.current?.open && inspectorPage) {
-      void refreshInspector(true);
+      void refreshInspector({ mode: "replace" });
     }
   }, [includeMeta, inspectorPage, refreshInspector]);
 
@@ -2658,6 +2668,7 @@ export function App(): JSX.Element {
                   title="Open session summary cards and full event feed"
                   onClick={() => {
                     setInspectorStep(null);
+                    setDetailsModalOpen(true);
                     if (!inspectorDialogRef.current?.open) inspectorDialogRef.current?.showModal();
                   }}
                 >
@@ -2684,17 +2695,19 @@ export function App(): JSX.Element {
               onChange={(event) => setTocQuery(event.target.value)}
             />
             <div className="toc-controls detail-controls">
-              {!inspectorStep && eventKindFilterControl}
-              <label className="mono checkbox">
-                <input type="checkbox" checked={autoFollow} onChange={(event) => setAutoFollow(event.target.checked)} />
-                auto follow
-              </label>
+              {!inspectorStep && !detailsModalOpen && eventKindFilterControl}
+              {!detailsModalOpen && (
+                <label className="mono checkbox">
+                  <input type="checkbox" checked={autoFollow} onChange={(event) => setAutoFollow(event.target.checked)} />
+                  auto follow
+                </label>
+              )}
               {hasInspectorSummary && (
                 <button type="button" className="mono inspector-summary-button" onClick={openSelectedTraceSummary}>
                   View summary
                 </button>
               )}
-              {inspectorPendingAppendCount > 0 && (
+              {!detailsModalOpen && inspectorPendingAppendCount > 0 && (
                 <button type="button" className="mono inspector-resume-follow-button" onClick={resumeInspectorFollow}>
                   {`Jump to latest · ${inspectorPendingAppendCount} new`}
                 </button>
@@ -2747,7 +2760,13 @@ export function App(): JSX.Element {
           className="inspector-drawer"
           ref={inspectorDialogRef}
           aria-labelledby="inspector-title"
-          onClose={() => { inspectorRefreshRequestRef.current++; setInspectorStep(null); setInspectorPage(null); }}
+          onClose={() => {
+            inspectorRefreshRequestRef.current++;
+            setInspectorStep(null);
+            setInspectorPage(null);
+            setDetailsModalOpen(false);
+            setExpandedEventIds((prev) => (prev.size > 0 ? new Set() : prev));
+          }}
           onClick={(event) => {
             if (event.target === event.currentTarget) event.currentTarget.close();
           }}
@@ -2773,7 +2792,7 @@ export function App(): JSX.Element {
           </div>
           {inspectorRefreshError && <p className="inspector-refresh-error" role="alert">{inspectorRefreshError}</p>}
           <div className="inspector-explorer-panes">
-            <TraceTree key={selectedId} keyboardNavigation="active" headerActions={<button type="button" className="trace-tree-refresh" aria-label="Refresh events" title={inspectorRefreshing ? "Refreshing events…" : "Refresh events"} aria-busy={inspectorRefreshing} disabled={inspectorRefreshing} onClick={() => void refreshInspector()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.6-1L20 9M4 15l2.3 3A7 7 0 0 0 17.9 17" /></svg></button>} events={inspectorVisibleEvents} measurements={inspectorMeasurements} selectedEventId={inspectorStep.event.eventId} onSelectEvent={jumpToEvent} />
+            <TraceTree key={selectedId} keyboardNavigation="active" initialExpansion="reveal_selected" headerActions={<button type="button" className="trace-tree-refresh" aria-label="Refresh events" title={inspectorRefreshing ? "Refreshing events…" : "Refresh events"} aria-busy={inspectorRefreshing} disabled={inspectorRefreshing} onClick={() => void refreshInspector()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.6-1L20 9M4 15l2.3 3A7 7 0 0 0 17.9 17" /></svg></button>} events={inspectorVisibleEvents} measurements={inspectorMeasurements} selectedEventId={inspectorStep.event.eventId} onSelectEvent={jumpToEvent} />
             <InspectorStep key={inspectorStep.event.eventId} group={inspectorStep} details={expandedEventById} loading={[inspectorStep.event, inspectorStep.call, inspectorStep.result].some(item => item && loadingExpandedEventIds.has(item.eventId))} error={[inspectorStep.event, inspectorStep.call, inspectorStep.result].map(item => item ? expandedEventErrorById[item.eventId] : "").filter(Boolean).join(" · ")} measurement={inspectorMeasurements.get(inspectorStep.event.eventId)} groupMeasurement={inspectorGroupMeasurement?.measurement} usageScope={inspectorGroupMeasurement?.scope ?? "group"} groupUsage={inspectorGroupMeasurement?.usage} />
           </div>
         </section> : (
@@ -2792,6 +2811,20 @@ export function App(): JSX.Element {
                   {selectedTraceSummary ? `${selectedTraceLabel} · ${selectedTraceMeta}` : selectedTraceMeta}
                 </div>
               </div>
+              {detailsModalOpen && (
+                <div className="detail-controls">
+                  {eventKindFilterControl}
+                  <label className="mono checkbox">
+                    <input type="checkbox" checked={autoFollow} onChange={(event) => setAutoFollow(event.target.checked)} />
+                    auto follow
+                  </label>
+                  {inspectorPendingAppendCount > 0 && (
+                    <button type="button" className="mono inspector-resume-follow-button" onClick={resumeInspectorFollow}>
+                      {`Jump to latest · ${inspectorPendingAppendCount} new`}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {page ? (

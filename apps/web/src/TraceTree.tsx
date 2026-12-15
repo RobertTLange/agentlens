@@ -8,11 +8,28 @@ interface TraceTreeProps {
   headerActions?: ReactNode;
   sessionSummary?: TraceSummary | null;
   keyboardNavigation?: "active" | "off";
+  initialExpansion?: "collapsed" | "reveal_selected";
   events: NormalizedEvent[];
   measurementEvents?: NormalizedEvent[];
   measurements?: Map<string, TraceTreeMeasurement>;
   selectedEventId: string;
   onSelectEvent: (eventId: string) => void;
+}
+
+function findNodeAncestorPath(roots: TraceTreeNode[], targetEventId: string): TraceTreeNode[] | null {
+  if (!targetEventId) return null;
+  const stack: { node: TraceTreeNode; ancestors: TraceTreeNode[] }[] = roots.map((node) => ({ node, ancestors: [] }));
+  while (stack.length > 0) {
+    const { node, ancestors } = stack.pop()!;
+    if (node.event.eventId === targetEventId) return ancestors;
+    if (node.children.length > 0) {
+      const nextAncestors = [...ancestors, node];
+      for (let i = node.children.length - 1; i >= 0; i -= 1) {
+        stack.push({ node: node.children[i]!, ancestors: nextAncestors });
+      }
+    }
+  }
+  return null;
 }
 
 const EVENT_ICONS: Record<EventKind | "model", string> = {
@@ -110,6 +127,7 @@ function TraceTreeComponent({
   headerActions,
   sessionSummary,
   keyboardNavigation = "off",
+  initialExpansion = "collapsed",
   events,
   measurementEvents,
   measurements: providedMeasurements,
@@ -159,9 +177,53 @@ function TraceTreeComponent({
     }
     return [...roots].reverse().find(root => root.loopNumber == null && root.children.length)?.event.eventId ?? null;
   }, [hasNonLoopRootGroup, roots, selectedEventId]);
-  const [openGroupId, setOpenGroupId] = useState<string | null>(null);
+  const [openGroupId, setOpenGroupId] = useState<string | null>(() => {
+    if (initialExpansion !== "reveal_selected") return null;
+    const ancestors = findNodeAncestorPath(tree, selectedEventId);
+    const rootAncestor = ancestors?.[0];
+    return rootAncestor && rootAncestor.loopNumber == null && rootAncestor.children.length > 0
+      ? rootAncestor.event.eventId
+      : null;
+  });
   const openGroup = openGroupId;
-  const [branchOverrides, setBranchOverrides] = useState<Map<string, boolean>>(new Map());
+  const [branchOverrides, setBranchOverrides] = useState<Map<string, boolean>>(() => {
+    if (initialExpansion !== "reveal_selected") return new Map();
+    const ancestors = findNodeAncestorPath(tree, selectedEventId);
+    if (!ancestors || ancestors.length === 0) return new Map();
+    const next = new Map<string, boolean>();
+    for (const ancestor of ancestors) {
+      next.set(ancestor.event.eventId, false);
+    }
+    return next;
+  });
+  const lastRevealedEventIdRef = useRef<string>(initialExpansion === "reveal_selected" ? selectedEventId : "");
+  useEffect(() => {
+    if (initialExpansion !== "reveal_selected" || !selectedEventId) return;
+    if (lastRevealedEventIdRef.current === selectedEventId) return;
+    const ancestors = findNodeAncestorPath(tree, selectedEventId);
+    if (ancestors === null) return;
+    lastRevealedEventIdRef.current = selectedEventId;
+    if (ancestors.length === 0) return;
+    const rootAncestor = ancestors[0];
+    if (rootAncestor && rootAncestor.loopNumber == null && rootAncestor.children.length > 0) {
+      setOpenGroupId(rootAncestor.event.eventId);
+    }
+    setBranchOverrides((previous) => {
+      let changed = false;
+      for (const ancestor of ancestors) {
+        if (previous.get(ancestor.event.eventId) !== false) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return previous;
+      const next = new Map(previous);
+      for (const ancestor of ancestors) {
+        next.set(ancestor.event.eventId, false);
+      }
+      return next;
+    });
+  }, [initialExpansion, selectedEventId, tree]);
   const hasSearchQuery = query.trim().length > 0;
   const isCollapsed = (node: TraceTreeNode, depth: number): boolean => {
     if (!node.children.length) return false;

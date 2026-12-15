@@ -1596,6 +1596,64 @@ describe("App sessions list live motion", () => {
     await waitFor(() => expect(document.querySelector(".inspector-step-meta")?.textContent).toContain("#2"));
   });
 
+  it("auto-reveals a nested selected event in the inspector drawer trace tree for keyboard stepping", async () => {
+    const user = { ...makeEvent("nested-user", {}), index: 1, eventKind: "user" as const, preview: "User prompt" };
+    const call = {
+      ...makeEvent("nested-call", {}),
+      index: 2,
+      eventKind: "tool_use" as const,
+      toolCallId: "nested-1",
+      toolName: "bash",
+      toolType: "bash",
+      preview: "bash: ls",
+    };
+    const result = {
+      ...makeEvent("nested-result", {}),
+      index: 3,
+      eventKind: "tool_result" as const,
+      toolCallId: "nested-1",
+      toolType: "bash",
+      preview: "file.txt",
+    };
+    tracePagesById["trace-c"] = makeTracePageWithEvents(tracesById["trace-c"]!, [user, call, result]);
+    render(<App />);
+    await waitFor(() => expect(document.querySelectorAll(".toc-row")).toHaveLength(3));
+    const nestedTocRow = Array.from(document.querySelectorAll<HTMLButtonElement>(".toc-row")).find(
+      (row) => row.querySelector(".toc-index")?.textContent === "#3",
+    );
+    expect(nestedTocRow).toBeTruthy();
+    fireEvent.click(nestedTocRow!);
+    const drawer = document.querySelector<HTMLDialogElement>(".inspector-drawer")!;
+    expect(drawer.open).toBe(true);
+    expect(drawer.querySelector(".trace-tree-row.active")?.textContent).toContain("#3");
+    fireEvent.keyDown(window, { key: "ArrowUp" });
+    await waitFor(() => expect(document.querySelector(".inspector-step-meta")?.textContent).toContain("#2"));
+  });
+
+  it("surfaces filter controls inside the Details modal and clears expanded cards when closed", async () => {
+    const rows = [
+      { ...makeEvent("details-user", {}), index: 1, eventKind: "user" as const, preview: "User question" },
+      { ...makeEvent("details-reply", {}), index: 2, eventKind: "assistant" as const, preview: "Assistant answer" },
+    ];
+    tracePagesById["trace-c"] = makeTracePageWithEvents(tracesById["trace-c"]!, rows);
+    const view = render(<App />);
+    await waitFor(() => expect(document.querySelectorAll(".toc-row")).toHaveLength(2));
+    fireEvent.click(view.getByRole("button", { name: "Details" }));
+    const drawer = document.querySelector<HTMLDialogElement>(".inspector-drawer")!;
+    expect(drawer.open).toBe(true);
+    expect(drawer.querySelector(".detail-panel .event-kind-filter-trigger")).toBeTruthy();
+    expect(document.querySelectorAll(".event-kind-filter-trigger")).toHaveLength(1);
+    const expandButton = drawer.querySelector<HTMLButtonElement>(".event-card .event-toggle");
+    if (expandButton) {
+      fireEvent.click(expandButton);
+      expect(drawer.querySelector(".event-card.is-expanded")).toBeTruthy();
+    }
+    fireEvent.click(view.getByRole("button", { name: "Close trace inspector" }));
+    expect(drawer.open).toBe(false);
+    expect(document.querySelector(".toc-controls .event-kind-filter-trigger")).toBeTruthy();
+    expect(document.querySelector(".event-card.is-expanded")).toBeNull();
+  });
+
   it("opens the inspector drawer from timeline entries and closes it without losing the session", async () => {
     tracePagesById["trace-c"] = makeTracePageWithEvents(tracesById["trace-c"]!, [makeEvent("drawer-event", {})]);
     const view = render(<App />);

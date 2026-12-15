@@ -109,13 +109,18 @@ export function buildActivityYearHeatmapModel(year: AgentActivityYear): Activity
   const calendarYear = endDate.getUTCFullYear();
   startDate = new Date(Date.UTC(calendarYear, 0, 1));
   endDate = new Date(Date.UTC(calendarYear, 11, 31));
+  const startDateLocal = startDate.toISOString().slice(0, 10);
+  const endDateLocal = endDate.toISOString().slice(0, 10);
   const dayCount = dayDiff(startDate, endDate) + 1;
-  const daysByDate = new Map(year.days.map((day) => [day.dateLocal, day]));
+  const calendarYearDays = year.days.filter(
+    (day) => day.dateLocal >= startDateLocal && day.dateLocal <= endDateLocal,
+  );
+  const daysByDate = new Map(calendarYearDays.map((day) => [day.dateLocal, day]));
   const startCalendarDate = new Date(startDate.getTime() - startDate.getUTCDay() * MS_PER_DAY);
   const endCalendarDate = new Date(endDate.getTime() + (6 - endDate.getUTCDay()) * MS_PER_DAY);
   const weekCount = Math.max(1, Math.floor(dayDiff(startCalendarDate, endCalendarDate) / 7) + 1);
-  const maxDailySessions = year.days.reduce((max, day) => Math.max(max, day.totalSessionsInWindow), 0);
-  const maxHeatmapValue = year.days.reduce((max, day) => Math.max(max, day.heatmapValue), 0);
+  const maxDailySessions = calendarYearDays.reduce((max, day) => Math.max(max, day.totalSessionsInWindow), 0);
+  const maxHeatmapValue = calendarYearDays.reduce((max, day) => Math.max(max, day.heatmapValue), 0);
   const cells: ActivityYearHeatmapCellModel[] = [];
 
   for (let dayIndex = 0; dayIndex < dayCount; dayIndex += 1) {

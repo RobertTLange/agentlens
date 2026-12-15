@@ -12,6 +12,7 @@
   --text: var(--ink);
   --muted: #475569;
   --accent: #4338ca;
+  --ok: #0f766e;
   --danger: #b91c1c;
   --tool: #0369a1;
   --event-system-bg: #fff4e5;
@@ -74,6 +75,7 @@
   --secondary-ink: #d6d6d6;
   --subtle-ink: #999999;
   --accent: #a5a0ff;
+  --ok: #2dd4bf;
   --danger: #fca5a5;
   --tool: #7dd3fc;
   --selected-bg: #30264f;
@@ -3458,7 +3460,7 @@ body {
 }
 
 .rag-result-main em {
-  color: var(--subtle);
+  color: var(--subtle-ink);
   font-size: 0.72rem;
   font-style: normal;
 }
@@ -3531,7 +3533,7 @@ body {
 }
 
 .rag-projection-head span {
-  color: var(--subtle);
+  color: var(--subtle-ink);
   font-size: 0.66rem;
 }
 
@@ -5238,9 +5240,9 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 }
 
 .trace-tree-loop-badge.is-error {
-  border-color: color-mix(in srgb, var(--error) 45%, var(--line));
-  background: color-mix(in srgb, var(--error) 10%, var(--surface));
-  color: var(--error);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  color: var(--danger);
   font-weight: 600;
 }
 
@@ -5295,12 +5297,12 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 }
 
 .sessions-workspace .toc-row.has-error > .toc-dot {
-  background: var(--error);
-  border-color: var(--error);
+  background: var(--danger);
+  border-color: var(--danger);
 }
 
 .sessions-workspace .toc-row.has-error > .toc-snippet {
-  color: var(--error);
+  color: var(--danger);
 }
 
 .trace-tree-turn-reply {

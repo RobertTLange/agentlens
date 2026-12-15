@@ -58,7 +58,7 @@ export interface TraceTreeMeasurement {
 }
 
 export function traceTreeMeasurements(roots: TraceTreeNode[]): Map<string, TraceTreeMeasurement> {
-  const totals = new Map<string, { start: number | null; end: number | null; samples: number; tokens: number | null; costUsd: number | null }>();
+  const totals = new Map<string, { start: number | null; end: number | null; samples: number; tokens: number | null; costUsd: number | null; costIncomplete: boolean }>();
   const ordered: TraceTreeNode[] = [];
   const pending = [...roots];
   while (pending.length) {
@@ -73,18 +73,24 @@ export function traceTreeMeasurements(roots: TraceTreeNode[]): Map<string, Trace
     let end = start;
     let samples = start === null ? 0 : 1;
     let tokens = node.event.consumedTokens !== undefined && Number.isFinite(node.event.consumedTokens) && node.event.consumedTokens >= 0 ? node.event.consumedTokens : null;
-    let costUsd = node.event.modelUsage?.costUsd != null && Number.isFinite(node.event.modelUsage.costUsd) && node.event.modelUsage.costUsd >= 0
-      ? node.event.modelUsage.costUsd
-      : null;
+    const rawCost = node.event.modelUsage?.costUsd;
+    let costIncomplete = node.event.modelUsage != null && (rawCost == null || !Number.isFinite(rawCost) || rawCost < 0);
+    let costUsd = !costIncomplete && rawCost != null ? rawCost : null;
     for (const child of node.children) {
       const childTotal = totals.get(child.event.eventId)!;
       if (childTotal.start !== null) start = start === null ? childTotal.start : Math.min(start, childTotal.start);
       if (childTotal.end !== null) end = end === null ? childTotal.end : Math.max(end, childTotal.end);
       samples += childTotal.samples;
       if (childTotal.tokens !== null) tokens = (tokens ?? 0) + childTotal.tokens;
-      if (childTotal.costUsd !== null) costUsd = (costUsd ?? 0) + childTotal.costUsd;
+      if (childTotal.costIncomplete) {
+        costIncomplete = true;
+        costUsd = null;
+      } else if (!costIncomplete && childTotal.costUsd !== null) {
+        costUsd = (costUsd ?? 0) + childTotal.costUsd;
+      }
     }
-    totals.set(node.event.eventId, { start, end, samples, tokens, costUsd });
+    if (costIncomplete) costUsd = null;
+    totals.set(node.event.eventId, { start, end, samples, tokens, costUsd, costIncomplete });
     const measurement: TraceTreeMeasurement = {
       durationSeconds: samples > 1 && start !== null && end !== null ? (end - start) / 1000 : null,
       tokens,

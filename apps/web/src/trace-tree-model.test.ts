@@ -46,6 +46,7 @@ describe("trace tree", () => {
     expect(traceTreeMeasurements(tree).get("user")?.costUsd).toBeCloseTo(0.08, 6);
     tree[0]!.children[1]!.event.modelUsage!.costUsd = null;
     expect(traceGroupUsage(tree[0]!).costUsd).toBeNull();
+    expect(traceTreeMeasurements(tree).get("user")?.costUsd).toBeUndefined();
   });
 
   it("keeps response-attached usage with following operations for other providers", () => {
