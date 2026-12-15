@@ -1766,7 +1766,7 @@ body {
 .activity-head-select:hover,
 .activity-color-trigger:hover {
   border-color: #94a3b8;
-  background: var(--surface-raised);
+  background-color: var(--surface-raised);
 }
 
 .activity-head-select:focus-visible,
@@ -5000,3 +5000,32 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 .rag-view .rag-detail-section { border-color: var(--line); }
 .rag-view .rag-detail-section h3 { font-size: 0.75rem; }
 .rag-view .rag-detail-section :is(p, li) { font-size: 0.72rem; line-height: 1.7; }
+
+/* Consistent select chevron spacing across Summaries, Analysis, and Activity. */
+:is(.rag-select, .analysis-select, .activity-panel .activity-head-select) {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  padding-left: 11px;
+  padding-right: 30px;
+  background-color: var(--panel);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2364748b' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 13px 13px;
+}
+
+.activity-panel .activity-head-select {
+  background-color: var(--surface);
+  padding: 6px 28px 6px 10px;
+  background-position: right 9px center;
+}
+
+:is(.rag-select, .analysis-select):hover {
+  background-color: var(--surface);
+  border-color: var(--subtle-ink);
+}
+
+:root[data-theme="dark"] :is(.rag-select, .analysis-select, .activity-panel .activity-head-select) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a1a1aa' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
