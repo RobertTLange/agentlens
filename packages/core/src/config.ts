@@ -62,6 +62,7 @@ function isAgentKind(value: string): value is AgentKind {
     value === "gemini" ||
     value === "antigravity" ||
     value === "pi" ||
+    value === "sakana" ||
     value === "unknown"
   );
 }
@@ -88,7 +89,7 @@ function normalizeSessionLogDirectory(value: unknown): SessionLogDirectoryConfig
 
 function ensureDefaultSessionLogDirectory(
   entries: SessionLogDirectoryConfig[],
-  targetLogType: "cursor" | "gemini" | "antigravity" | "pi",
+  targetLogType: "cursor" | "gemini" | "antigravity" | "pi" | "sakana",
   anchorTypes: AgentKind[],
 ): SessionLogDirectoryConfig[] {
   if (entries.some((entry) => entry.logType === targetLogType)) {
@@ -125,7 +126,8 @@ function ensureKnownSessionLogDirectories(entries: SessionLogDirectoryConfig[]):
     "cursor",
     "opencode",
   ]);
-  return ensureDefaultSessionLogDirectory(withAntigravity, "pi", ["codex", "claude", "cursor", "opencode"]);
+  const withPi = ensureDefaultSessionLogDirectory(withAntigravity, "pi", ["codex", "claude", "cursor", "opencode"]);
+  return ensureDefaultSessionLogDirectory(withPi, "sakana", ["codex", "claude", "cursor", "opencode"]);
 }
 
 function mergeSessionLogDirectories(input?: unknown, legacyDirectories?: string[]): SessionLogDirectoryConfig[] {
@@ -155,6 +157,7 @@ function mergeSessionLogDirectories(input?: unknown, legacyDirectories?: string[
         }
         else if (normalized.includes(".gemini")) logType = "gemini";
         else if (normalized.includes(".pi")) logType = "pi";
+        else if (normalized.includes(".sakana")) logType = "sakana";
         else if (normalized.includes("opencode")) logType = "opencode";
         return { directory, logType };
       })
