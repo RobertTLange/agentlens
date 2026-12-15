@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+### Added
+- Redesigned Web UI with a three-column Sessions / Trace Tree / Timeline TOC workspace, collapsible hover sidebar navigation, interactive Trace Inspector drawer with keyboard stepping (`↑`/`↓`, `j`/`k`) and Usage/Preview/Data views, per-model-call loop cards, and improved Activity heatmap layout. Thanks to @XaaXaaX for PR #38!
+- Deterministic (non-LLM) session naming (`projectName`, `title`, `latestUserPrompt`, `lastAction`) derived from working directories, provider metadata stores (Antigravity `conversation_summaries.db`, Sakana `sessions.db`), Claude `ai-title`/`last-prompt` rows, and latest tool invocations.
+- Added `include_usage` query parameter on `/api/trace/:id`, `/api/trace/:id/event/:eventId`, `/api/tracefile`, and `/api/tracefile/event` to return model-call usage checkpoints even when `include_meta=0`.
+
+### Changed
+- Disabled `claude_history` (`~/.claude/history.jsonl`) by default in discovery configuration so global command history does not clutter per-session views.
+- Updated default Activity heatmap palette color to `#b91c1c`.
+- Sorted sessions and computed freshness from `lastEventTs` instead of filesystem `mtimeMs`.
+
+### Fixed
+- Kept active coding-agent sessions in `running` state while awaiting in-flight model responses across all supported agents, and paired Antigravity `GENERIC` tool calls/results with terminal `PLANNER_RESPONSE` turn detection.
+- Hydrated cold traces on demand for `GET /api/trace/:id/event/:eventId`, tightened inline secret redaction across text and summary metadata, and aligned Codex per-call `outputTokens` with reasoning tokens.
+
 ## [0.6.0] - 2026-12-15
 ### Added
 - Sakana Code (`sakana`) support across discovery, parsing, incremental live watching, metrics/pricing, analysis, CLI, and web UI. Sessions are discovered from `$SAKANA_HOME/sessions.db` (default `~/.sakana/sessions.db`) across workspace `<project>/.sakana/sessions/<id>.jsonl` transcripts, with Fugu Max fallback pricing and 1M context windows, resume-safe token usage deltas, and `read_skill` (`~/.sakana/skills`) / sub-agent analysis detection. (#42)

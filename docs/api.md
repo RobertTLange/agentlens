@@ -10,8 +10,8 @@ Base URL (default): `http://127.0.0.1:8787`
 | `GET /api/overview` | Aggregate counters and distributions |
 | `GET /api/perf` | Index refresh timings, watcher stats, retention stats |
 | `GET /api/traces?agent=<name>&limit=<n>` | Trace summaries |
-| `GET /api/trace/:id` | Trace detail by trace id or session id (`limit`, `before`, `include_meta`, `payload`) |
-| `GET /api/trace/:id/event/:eventId` | Full trace event by trace id/session id and event id |
+| `GET /api/trace/:id` | Trace detail by trace id or session id (`limit`, `before`, `after`, `include_meta`, `include_usage`, `payload`) |
+| `GET /api/trace/:id/event/:eventId` | Full trace event by trace id/session id and event id (`include_meta`, `include_usage`) |
 | `GET /api/activity/day` | Daily activity bins + session/event aggregates |
 | `GET /api/activity/week` | Multi-day heatmap activity bins |
 | `POST /api/trace/:id/stop` | Stop session process (`force=true` optional) |
@@ -29,12 +29,15 @@ Base URL (default): `http://127.0.0.1:8787`
 
 - `limit` (int, max 5000)
 - `before` (cursor)
+- `after` (cursor; returns events strictly after this position for incremental tailing)
 - `include_meta` (`0|1|true|false`)
+- `include_usage` (`0|1|true|false`; includes model-call token usage checkpoints even when `include_meta=0`)
 - `payload` (`full|compact`, default `full`; `compact` omits full raw provider JSON from list events)
 
 ### `GET /api/trace/:id/event/:eventId`
 
 - `include_meta` (`0|1|true|false`)
+- `include_usage` (`0|1|true|false`; allows resolving model-call usage checkpoint events when `include_meta=0`)
 
 ### `GET /api/traces`
 
@@ -62,13 +65,13 @@ Daily window is a 24-hour cycle anchored at `7:00` local time (`date 07:00` to n
 ### `GET /api/tracefile`
 
 - `path` required, base64url-encoded absolute path
-- optional: `limit`, `before`, `include_meta`, `payload`
+- optional: `limit`, `before`, `after`, `include_meta`, `include_usage`, `payload`
 
 ### `GET /api/tracefile/event`
 
 - `path` required, base64url-encoded absolute path
 - `event_id` required
-- optional: `include_meta`
+- optional: `include_meta`, `include_usage`
 
 ## Response Notes
 
