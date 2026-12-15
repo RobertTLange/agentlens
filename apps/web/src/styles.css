@@ -400,10 +400,8 @@ body {
 .hero-github-icon {
   width: 16px;
   height: 16px;
-  flex-shrink: 0;
-}
-  height: 12px;
   display: block;
+  flex-shrink: 0;
 }
 
 .timeline-strip-panel {
