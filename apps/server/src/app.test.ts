@@ -3069,4 +3069,66 @@ describe("server api", () => {
       await server.close();
     }
   });
+
+  it("keeps linked subagents attached under root limits and serves /api/trace/:id/subagents", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agentlens-server-subagents-"));
+    const projDir = path.join(root, "-Users-dev-repo");
+    const masterSid = "master-claude-sub-test";
+    const otherSid = "older-claude-root";
+    await mkdir(path.join(projDir, masterSid, "subagents"), { recursive: true });
+    await writeFile(
+      path.join(projDir, `${otherSid}.jsonl`),
+      JSON.stringify({ type: "user", sessionId: otherSid, cwd: "/Users/dev/repo", timestamp: "2026-12-15T09:00:00.000Z", message: { role: "user", content: "Older root" } }) + "\n",
+      "utf8",
+    );
+    await writeFile(
+      path.join(projDir, `${masterSid}.jsonl`),
+      JSON.stringify({ type: "user", sessionId: masterSid, cwd: "/Users/dev/repo", timestamp: "2026-12-15T10:00:00.000Z", message: { role: "user", content: "Master prompt" } }) + "\n",
+      "utf8",
+    );
+    await writeFile(
+      path.join(projDir, masterSid, "subagents", "agent-a1.jsonl"),
+      JSON.stringify({ type: "user", isSidechain: true, agentId: "a1", sessionId: masterSid, cwd: "/Users/dev/repo", timestamp: "2026-12-15T10:01:00.000Z", message: { role: "user", content: "Subagent task" } }) + "\n",
+      "utf8",
+    );
+    await writeFile(
+      path.join(projDir, masterSid, "subagents", "agent-a1.meta.json"),
+      JSON.stringify({ agentType: "Explore", description: "Explore codebase", toolUseId: "toolu_123" }),
+      "utf8",
+    );
+
+    const defaults = mergeConfig();
+    const disabledSources = Object.fromEntries(
+      Object.entries(defaults.sources).map(([name, profile]) => [name, { ...profile, enabled: false, roots: [] }]),
+    );
+    const config = mergeConfig({
+      sessionLogDirectories: [],
+      sources: {
+        ...disabledSources,
+        claude_projects: { name: "claude_projects", enabled: true, roots: [root], includeGlobs: ["**/*.jsonl"], excludeGlobs: [], maxDepth: 6, agentHint: "claude" },
+      },
+    });
+    const configPath = path.join(root, "config.toml");
+    await saveConfig(config, configPath);
+    const index = new TraceIndex(config);
+    await index.refresh();
+
+    const server = await createServer({ traceIndex: index, configPath, enableStatic: false });
+    try {
+      const limitedRes = await server.inject({ method: "GET", url: "/api/traces?limit=1" });
+      expect(limitedRes.statusCode).toBe(200);
+      const traces = (limitedRes.json() as { traces: Array<{ id: string; sessionId: string; parentTraceId?: string; subagentRole?: string }> }).traces;
+      expect(traces).toHaveLength(2);
+      const master = traces.find((t) => !t.parentTraceId)!;
+      const child = traces.find((t) => t.parentTraceId === master.id)!;
+      expect(master.sessionId).toBe(masterSid);
+      expect(child.subagentRole).toBe("Explore");
+
+      const subRes = await server.inject({ method: "GET", url: `/api/trace/${encodeURIComponent(master.id)}/subagents` });
+      expect(subRes.statusCode).toBe(200);
+      expect((subRes.json() as { subagents: Array<{ id: string }> }).subagents.map((s) => s.id)).toEqual([child.id]);
+    } finally {
+      await server.close();
+    }
+  });
 });

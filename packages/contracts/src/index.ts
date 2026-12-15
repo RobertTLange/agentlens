@@ -252,6 +252,10 @@ export interface TraceSummary {
   agent: AgentKind;
   parser: string;
   sessionId: string;
+  parentTraceId?: string;
+  parentSessionId?: string;
+  subagentRole?: string;
+  parentToolUseId?: string;
   cwd?: string;
   projectName?: string;
   title?: string;

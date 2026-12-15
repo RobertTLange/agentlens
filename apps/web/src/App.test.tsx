@@ -5629,4 +5629,114 @@ describe("App sessions list live motion", () => {
     await waitFor(() => expect(scroller.getAttribute("data-at-latest")).toBe("true"));
     await waitFor(() => expect(panel.className).not.toContain("timeline-strip-has-right-glow"));
   });
+
+  it("groups linked subagents under their master session with rollups, expand/collapse, and search auto-reveal", async () => {
+    tracesById["trace-c"] = {
+      ...tracesById["trace-c"]!,
+      id: "trace-c",
+      sessionId: "sess-master",
+      title: "Master orchestrator",
+      activityStatus: "idle" as const,
+      costEstimateUsd: 0.4,
+      lastEventTs: 50_000,
+    };
+    tracesById["trace-a"] = {
+      ...tracesById["trace-a"]!,
+      id: "trace-a",
+      sessionId: "sess-master",
+      parentTraceId: "trace-c",
+      parentSessionId: "sess-master",
+      subagentRole: "Explore",
+      title: "Inspect cache invalidation",
+      activityStatus: "idle" as const,
+      costEstimateUsd: 0.2,
+      lastEventTs: 49_000,
+    };
+    tracePagesById["trace-c"] = makeTracePageWithEvents(tracesById["trace-c"]!, [makeEvent("m-ev-1", {})]);
+    tracePagesById["trace-a"] = makeTracePageWithEvents(tracesById["trace-a"]!, [makeEvent("s-ev-1", {})]);
+
+    const view = render(<App />);
+    await waitFor(() => expect(document.querySelector('[data-trace-id="trace-c"]')).toBeTruthy());
+
+    // Child is collapsed by default; master displays rolled-up cost ($0.60) and toggle pill.
+    expect(document.querySelector('[data-trace-id="trace-a"]')).toBeNull();
+    const masterRow = document.querySelector('[data-trace-id="trace-c"]')!;
+    expect(masterRow.querySelector(".trace-row-cost")?.textContent).toBe("$0.600");
+    const toggleBtn = view.getByRole("button", { name: "Expand 1 subagent" });
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+
+    // Expanding reveals nested indented child with role badge.
+    fireEvent.click(toggleBtn);
+    const childRow = document.querySelector('[data-trace-id="trace-a"]');
+    expect(childRow).toBeTruthy();
+    expect(childRow?.getAttribute("data-subagent-depth")).toBe("1");
+    expect(childRow?.querySelector(".trace-subagent-role")?.textContent).toContain("Explore");
+
+    // Collapsing hides it again; searching a subagent title matches and surfaces the master.
+    fireEvent.click(view.getByRole("button", { name: "Collapse 1 subagent" }));
+    expect(document.querySelector('[data-trace-id="trace-a"]')).toBeNull();
+
+    const searchBox = view.getByRole("textbox", { name: "Search sessions" });
+    fireEvent.change(searchBox, { target: { value: "cache invalidation" } });
+    await waitFor(() => expect(document.querySelector('[data-trace-id="trace-a"]')).toBeTruthy());
+  });
+
+  it("cross-links spawned subagents inside TraceTree and provides parent master breadcrumb navigation", async () => {
+    tracesById["trace-c"] = {
+      ...tracesById["trace-c"]!,
+      id: "trace-c",
+      sessionId: "sess-master-2",
+      title: "Master build audit",
+      lastEventTs: 60_000,
+    };
+    tracesById["trace-a"] = {
+      ...tracesById["trace-a"]!,
+      id: "trace-a",
+      sessionId: "sess-master-2",
+      parentTraceId: "trace-c",
+      parentSessionId: "sess-master-2",
+      parentToolUseId: "toolu_spawn_explore",
+      subagentRole: "Explore",
+      title: "Scan config files",
+      costEstimateUsd: 0.08,
+      lastEventTs: 58_000,
+    };
+    const userEv = { ...makeEvent("m-u1", {}), index: 1, eventKind: "user" as const, preview: "Audit repo" };
+    const spawnEv = {
+      ...makeEvent("m-spawn1", {}),
+      index: 2,
+      eventKind: "tool_use" as const,
+      toolUseId: "toolu_spawn_explore",
+      toolCallId: "toolu_spawn_explore",
+      toolName: "Agent",
+      toolType: "agent",
+      preview: "Agent: Scan config files",
+    };
+    tracePagesById["trace-c"] = makeTracePageWithEvents(tracesById["trace-c"]!, [userEv, spawnEv]);
+    tracePagesById["trace-a"] = makeTracePageWithEvents(tracesById["trace-a"]!, [
+      { ...makeEvent("sub-u1", {}), index: 1, eventKind: "user" as const, preview: "Check config" },
+    ]);
+
+    const view = render(<App />);
+    await waitFor(() => expect(view.getByRole("button", { name: "Subagents (1)" })).toBeTruthy());
+    // Popover is closed by default so TraceTree header stays y-aligned with sibling columns
+    expect(document.querySelector(".trace-tree-subagents-popover")).toBeNull();
+    fireEvent.click(view.getByRole("button", { name: "Subagents (1)" }));
+    expect(document.querySelector(".trace-tree-subagents-popover")?.textContent).toContain("Explore");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector(".trace-tree-subagents-popover")).toBeNull();
+
+    // Expand turn #1 to reveal the spawning tool_use row with its inline linked subagent button
+    fireEvent.click(view.getByRole("button", { name: "Expand branch #1" }));
+    const inlineLink = view.getByRole("button", { name: "Open subagent Explore: Scan config files" });
+    expect(inlineLink).toBeTruthy();
+
+    // Clicking the inline subagent link switches into the subagent and renders the compact Master header pill
+    fireEvent.click(inlineLink);
+    await waitFor(() => expect(view.getByRole("button", { name: "Back to master: Master build audit" })).toBeTruthy());
+
+    // Clicking the Master button navigates back to the master session
+    fireEvent.click(view.getByRole("button", { name: "Back to master: Master build audit" }));
+    await waitFor(() => expect(view.getByRole("button", { name: "Subagents (1)" })).toBeTruthy());
+  });
 });

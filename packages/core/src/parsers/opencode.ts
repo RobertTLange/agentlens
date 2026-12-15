@@ -149,18 +149,26 @@ function loadSessionRecordFromSqlite(opencodeRoot: string, sessionId: string): R
   if (!sessionId) return null;
   const dbPath = path.join(opencodeRoot, "opencode.db");
   const escapedSessionId = escapedSqlLiteral(sessionId);
-  const rows = runSqliteJsonQuery(
+  let rows = runSqliteJsonQuery(
     dbPath,
-    `select id, project_id as projectID, slug, directory, title, version, time_created as timeCreated, time_updated as timeUpdated from session where id='${escapedSessionId}' limit 1;`,
+    `select id, project_id as projectID, parent_id as parentID, slug, directory, title, version, time_created as timeCreated, time_updated as timeUpdated from session where id='${escapedSessionId}' limit 1;`,
   );
+  if (rows.length === 0) {
+    rows = runSqliteJsonQuery(
+      dbPath,
+      `select id, project_id as projectID, slug, directory, title, version, time_created as timeCreated, time_updated as timeUpdated from session where id='${escapedSessionId}' limit 1;`,
+    );
+  }
   const row = rows[0];
   if (!row) return null;
 
   const created = asFiniteNumber(row.timeCreated);
   const updated = asFiniteNumber(row.timeUpdated);
+  const parentID = asString(row.parentID).trim();
   return {
     id: asString(row.id),
     projectID: asString(row.projectID),
+    ...(parentID ? { parentID } : {}),
     slug: asString(row.slug),
     directory: asString(row.directory),
     title: asString(row.title),
@@ -363,6 +371,7 @@ export class OpencodeParser implements TraceParser {
     const sessionVersion = asString(session.version).trim();
     const sessionSlug = asString(session.slug).trim();
     const sessionProjectId = asString(session.projectID).trim();
+    const sessionParentId = asString(session.parentID || session.parent_id).trim();
 
     const pushEvent = (seed: Omit<Parameters<typeof makeEvent>[0], "traceId" | "index" | "offset">): void => {
       events.push(
@@ -399,6 +408,7 @@ export class OpencodeParser implements TraceParser {
         type: "session_meta",
         payload: {
           id: sessionId,
+          ...(sessionParentId ? { parent_id: sessionParentId } : {}),
           cwd: sessionCwd,
           title: sessionTitle,
           version: sessionVersion,

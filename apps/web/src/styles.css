@@ -4843,7 +4843,7 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 .inspector-refresh-error { margin: 0; padding: 10px 16px; color: var(--danger, #dc2626); font-size: 0.8rem; }
 .inspector-session-summary button:disabled { opacity: 0.6; cursor: wait; }
 
-.trace-tree-head-actions { display: flex; align-items: center; gap: 8px; }
+.trace-tree-head-actions { display: flex; align-items: center; gap: 6px; min-width: 0; flex-shrink: 1; }
 .trace-tree-refresh { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); cursor: pointer; }
 .trace-tree-refresh svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .trace-tree-refresh:hover { color: var(--ink); }
@@ -5390,4 +5390,314 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
   padding: 8px 12px;
   border-top: 1px solid var(--line-strong);
   background: var(--panel-head);
+}
+
+/* Subagent grouping in Sessions list */
+.sessions-workspace .trace-row.is-subagent-row {
+  margin-left: calc(var(--subagent-depth, 1) * 16px);
+  border-left: 2px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--surface) 72%, var(--panel));
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.sessions-workspace .trace-row.is-subagent-row.active {
+  background: var(--selected-bg);
+  border-left-color: var(--accent);
+}
+
+.sessions-workspace .trace-subagent-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--selected-ink);
+  font-size: 0.63rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.sessions-workspace .trace-subagent-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--secondary-ink);
+  font-size: 0.64rem;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.sessions-workspace .trace-subagent-toggle:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.sessions-workspace .trace-subagent-toggle.has-running {
+  border-color: color-mix(in srgb, var(--ok) 48%, var(--line));
+  background: color-mix(in srgb, var(--ok) 12%, var(--surface));
+  color: var(--ok);
+}
+
+.sessions-workspace .trace-subagent-running-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ok);
+  flex: 0 0 auto;
+}
+
+.sessions-workspace .trace-subagent-chevron {
+  font-size: 0.62rem;
+  opacity: 0.78;
+}
+
+/* Subagent header actions, popover menu, and inline links in TraceTree */
+.trace-tree-parent-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.trace-tree-header-pill {
+  height: 30px;
+  padding: 0 9px;
+  max-width: 124px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--secondary-ink);
+  font-size: 0.66rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.trace-tree-header-pill:hover {
+  background: var(--surface-raised);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.trace-tree-parent-link {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line-strong));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  color: var(--selected-ink);
+  font-weight: 600;
+}
+
+.trace-tree-parent-link:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--selected-ink);
+}
+
+.trace-tree-subagents-trigger.has-running {
+  border-color: color-mix(in srgb, var(--ok) 48%, var(--line-strong));
+  background: color-mix(in srgb, var(--ok) 10%, var(--surface));
+  color: var(--ok);
+}
+
+.trace-tree-subagents-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.trace-tree-subagents-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  width: min(380px, calc(100vw - 40px));
+  max-height: min(360px, 60vh);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  overflow: hidden;
+}
+
+:root[data-theme="dark"] .trace-tree-subagents-popover {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+}
+
+.trace-tree-subagents-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-head);
+  font-size: 0.64rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+.trace-tree-subagents-popover-running {
+  color: var(--ok);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.trace-tree-subagents-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  overflow-y: auto;
+}
+
+.trace-tree-subagent-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.66rem;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.trace-tree-subagent-chip:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.trace-tree-subagent-chip.is-running {
+  border-color: color-mix(in srgb, var(--ok) 48%, var(--line));
+}
+
+.trace-tree-subagent-chip-role {
+  color: var(--selected-ink);
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.trace-tree-subagent-chip-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--secondary-ink);
+}
+
+.trace-tree-subagent-chip-meta {
+  color: var(--subtle-ink);
+  flex: 0 0 auto;
+}
+
+.trace-tree-subagent-chip-cost {
+  color: var(--selected-ink);
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.trace-tree-row.has-linked-subagents {
+  flex-wrap: wrap;
+}
+
+.trace-tree-linked-subagents {
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  padding-left: 24px;
+}
+
+.trace-tree-subagent-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  color: var(--ink);
+  font-size: 0.66rem;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.trace-tree-subagent-link:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+}
+
+.trace-tree-subagent-link.is-running {
+  border-color: color-mix(in srgb, var(--ok) 50%, var(--line));
+  background: color-mix(in srgb, var(--ok) 9%, var(--surface));
+}
+
+.trace-tree-subagent-link-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--selected-ink);
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.trace-tree-subagent-link-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--secondary-ink);
+}
+
+.trace-tree-subagent-link-meta {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.trace-tree-subagent-link-open {
+  flex: 0 0 auto;
+  color: var(--selected-ink);
+  font-weight: 600;
+}
+
+.activity-subagent-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.67rem;
+  color: var(--secondary-ink);
+  cursor: pointer;
 }

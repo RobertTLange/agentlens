@@ -44,7 +44,7 @@ export const DEFAULT_SOURCE_PROFILES: Record<string, SourceProfileConfig> = {
     name: "cursor_agent_transcripts",
     enabled: true,
     roots: ["~/.cursor/projects"],
-    includeGlobs: ["**/agent-transcripts/*.txt", "**/agent-transcripts/*.jsonl"],
+    includeGlobs: ["**/agent-transcripts/**/*.txt", "**/agent-transcripts/**/*.jsonl"],
     excludeGlobs: [],
     maxDepth: 8,
     agentHint: "cursor",

@@ -1,5 +1,6 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { SessionActivityStatus, TraceSummary } from "@agentlens/contracts";
+import type { SubagentRollup } from "./subagent-tree.js";
 import { formatUsd, formatUsdCompact, iconForAgent, pathTail } from "./view-model.js";
 
 const ACTIVITY_BIN_COUNT = 12;
@@ -28,6 +29,10 @@ interface SessionTraceRowProps {
   onTogglePath: (traceId: string) => void;
   onStop: (traceId: string) => void;
   onFilterProject?: (projectName: string) => void;
+  subagentDepth?: number;
+  subagentRollup?: SubagentRollup | undefined;
+  subagentExpanded?: boolean;
+  onToggleSubagents?: ((traceId: string) => void) | undefined;
   rowRef: (node: HTMLDivElement | null) => void;
   fmtTime: (ms: number | null) => string;
 }
@@ -431,24 +436,36 @@ function SessionTraceRowComponent(props: SessionTraceRowProps): JSX.Element {
     onTogglePath,
     onStop,
     onFilterProject,
+    subagentDepth = 0,
+    subagentRollup,
+    subagentExpanded = false,
+    onToggleSubagents,
     rowRef,
     fmtTime,
   } = props;
+  const isNestedSubagent = subagentDepth > 0;
+  const isOrphanSubagent = !isNestedSubagent && Boolean(trace.parentSessionId);
+  const subagentCount = subagentRollup?.totalSubagents ?? 0;
+  const runningSubagents = subagentRollup?.runningSubagents ?? 0;
+  const effectiveStatus: SessionActivityStatus =
+    subagentRollup && subagentCount > 0 ? subagentRollup.effectiveStatus : activityStatus;
+  const subagentRunningOnly = effectiveStatus === "running" && activityStatus !== "running";
   const traceIcon = iconForAgent(trace.agent);
   const rawSessionId = trace.sessionId || trace.id;
   const displayTitle = trace.title?.trim() || "";
   const latestPrompt = trace.latestUserPrompt?.trim() || "";
   const lastAction = trace.lastAction?.trim() || "";
-  const showLastAction = Boolean(lastAction && (activityStatus !== "idle" || latestPrompt));
+  const showLastAction = Boolean(lastAction && (effectiveStatus !== "idle" || latestPrompt));
   const showCurrentFocus = Boolean(latestPrompt || showLastAction);
-  const projectName = trace.projectName?.trim() || "";
+  const projectName = !isNestedSubagent ? (trace.projectName?.trim() || "") : "";
+  const subagentRoleLabel = (isNestedSubagent || isOrphanSubagent) ? (trace.subagentRole?.trim() || "subagent") : "";
   const sessionName = displayTitle || rawSessionId;
   const sessionNameTooltip = displayTitle
     ? [
         displayTitle,
         latestPrompt ? `Latest: ${latestPrompt}` : "",
         lastAction ? `Last action: ${lastAction}` : "",
-        trace.cwd || projectName,
+        trace.cwd || trace.projectName?.trim() || "",
         rawSessionId,
       ]
         .filter(Boolean)
@@ -474,21 +491,33 @@ function SessionTraceRowComponent(props: SessionTraceRowProps): JSX.Element {
       : trace.mtimeMs;
   const lastEventAge = formatCompactAge(trace.lastEventTs ?? null, nowMs);
   const statusClass =
-    activityStatus === "waiting_input"
+    effectiveStatus === "waiting_input"
       ? "status-waiting"
-      : activityStatus === "running"
+      : effectiveStatus === "running"
         ? "status-running"
         : "status-idle";
   const statusLabel =
-    activityStatus === "waiting_input" ? "Waiting" : activityStatus === "running" ? "Running" : "Idle";
+    effectiveStatus === "waiting_input" ? "Waiting" : effectiveStatus === "running" ? "Running" : "Idle";
   const activitySparkline = buildActivitySparkline(trace);
   const activityHoverSections = buildActivityHoverSections(trace, activitySparkline, fmtTime);
   const compositionPie = buildCompositionPie(trace);
   const compositionTooltip = describeCompositionTooltip(compositionPie);
+  const displayCostUsd =
+    subagentRollup && subagentCount > 0 && subagentRollup.combinedCostUsd !== null
+      ? subagentRollup.combinedCostUsd
+      : trace.costEstimateUsd;
   const compactCost =
-    typeof trace.costEstimateUsd === "number" && Number.isFinite(trace.costEstimateUsd) && trace.costEstimateUsd > 0
-      ? formatUsdCompact(trace.costEstimateUsd)
+    typeof displayCostUsd === "number" && Number.isFinite(displayCostUsd) && displayCostUsd > 0
+      ? formatUsdCompact(displayCostUsd)
       : "";
+  const hasOwnCost =
+    typeof trace.costEstimateUsd === "number" && Number.isFinite(trace.costEstimateUsd) && trace.costEstimateUsd >= 0;
+  const costTooltip =
+    subagentRollup && subagentCount > 0 && subagentRollup.subagentsCostUsd !== null && subagentRollup.subagentsCostUsd > 0
+      ? hasOwnCost
+        ? `Estimated cost: ${formatUsd(displayCostUsd)} (${formatUsd(trace.costEstimateUsd)} session + ${formatUsd(subagentRollup.subagentsCostUsd)} across ${pluralize(subagentCount, "subagent")})`
+        : `Estimated cost: ${formatUsd(displayCostUsd)} (across ${pluralize(subagentCount, "subagent")})`
+      : `Estimated cost: ${formatUsd(displayCostUsd)}`;
   const ctxPct =
     typeof trace.contextWindowPct === "number" && Number.isFinite(trace.contextWindowPct)
       ? Math.max(0, Math.min(100, trace.contextWindowPct))
@@ -540,8 +569,10 @@ function SessionTraceRowComponent(props: SessionTraceRowProps): JSX.Element {
 
   return (
     <div
-      className={`trace-row ${statusClass} ${isActive ? "active" : ""} ${isEntering ? "trace-row-enter" : ""}`}
+      className={`trace-row ${statusClass} ${isActive ? "active" : ""} ${isEntering ? "trace-row-enter" : ""}${isNestedSubagent ? " is-subagent-row" : ""}`}
       data-trace-id={trace.id}
+      data-subagent-depth={subagentDepth > 0 ? String(subagentDepth) : undefined}
+      style={subagentDepth > 0 ? ({ "--subagent-depth": Math.min(subagentDepth, 4) } as CSSProperties) : undefined}
       ref={rowRef}
       onClick={() => onSelect(trace.id)}
       onKeyDown={(event) => {
@@ -557,6 +588,12 @@ function SessionTraceRowComponent(props: SessionTraceRowProps): JSX.Element {
       <div className={`trace-row-inner ${isPulseActive ? "pulse" : ""}`}>
         <div className="trace-topline">
           <div className="trace-title-group">
+            {subagentRoleLabel && (
+              <span className="trace-subagent-role mono" title={`Subagent role: ${subagentRoleLabel}`}>
+                <span aria-hidden="true">↳</span>
+                {subagentRoleLabel}
+              </span>
+            )}
             {projectName && (
               <button
                 type="button"
@@ -575,15 +612,25 @@ function SessionTraceRowComponent(props: SessionTraceRowProps): JSX.Element {
             </span>
           </div>
           <div className="trace-topline-right">
-            {activityStatus === "running" && (
-              <span className="trace-running-indicator" role="img" aria-label="Session active" title="Session active">
+            {effectiveStatus === "running" && (
+              <span
+                className="trace-running-indicator"
+                role="img"
+                aria-label={subagentRunningOnly ? "Subagent active" : "Session active"}
+                title={subagentRunningOnly ? "Subagent active" : "Session active"}
+              >
                 <svg className="trace-running-spinner" viewBox="0 0 14 14" aria-hidden="true">
                   <circle className="trace-running-spinner-track" cx="7" cy="7" r="5.2" />
                   <circle className="trace-running-spinner-head" cx="7" cy="7" r="5.2" />
                 </svg>
               </span>
             )}
-            <span className={`trace-status-chip mono ${statusClass}`}>{statusLabel}</span>
+            <span
+              className={`trace-status-chip mono ${statusClass}`}
+              title={subagentRunningOnly ? "Active subagent running" : undefined}
+            >
+              {statusLabel}
+            </span>
             <button
               type="button"
               className={`trace-open-button mono ${isOpening ? "pending" : ""}`}
@@ -762,10 +809,37 @@ function SessionTraceRowComponent(props: SessionTraceRowProps): JSX.Element {
               </button>
             )}
           </div>
+          {subagentCount > 0 && onToggleSubagents && (
+            <button
+              type="button"
+              className={`trace-subagent-toggle mono${runningSubagents > 0 ? " has-running" : ""}`}
+              aria-expanded={subagentExpanded}
+              aria-label={`${subagentExpanded ? "Collapse" : "Expand"} ${pluralize(subagentCount, "subagent")}`}
+              title={
+                runningSubagents > 0
+                  ? `${runningSubagents} running across ${pluralize(subagentCount, "subagent")}`
+                  : `${pluralize(subagentCount, "subagent")} linked to this session`
+              }
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleSubagents(trace.id);
+              }}
+            >
+              {runningSubagents > 0 && <span className="trace-subagent-running-dot" aria-hidden="true" />}
+              <span>
+                {runningSubagents > 0
+                  ? `${runningSubagents} running · ${pluralize(subagentCount, "subagent")}`
+                  : pluralize(subagentCount, "subagent")}
+              </span>
+              <span className="trace-subagent-chevron" aria-hidden="true">
+                {subagentExpanded ? "▾" : "▸"}
+              </span>
+            </button>
+          )}
           {(compactCost || ctxPct != null) && (
             <span className="trace-row-vitals mono">
               {compactCost && (
-                <span className="trace-row-cost" title={`Estimated cost: ${formatUsd(trace.costEstimateUsd)}`}>
+                <span className="trace-row-cost" title={costTooltip}>
                   {compactCost}
                 </span>
               )}
@@ -818,6 +892,10 @@ function areSessionTraceRowPropsEqual(prev: SessionTraceRowProps, next: SessionT
     prev.onTogglePath !== next.onTogglePath ||
     prev.onStop !== next.onStop ||
     prev.onFilterProject !== next.onFilterProject ||
+    prev.subagentDepth !== next.subagentDepth ||
+    prev.subagentRollup !== next.subagentRollup ||
+    prev.subagentExpanded !== next.subagentExpanded ||
+    prev.onToggleSubagents !== next.onToggleSubagents ||
     prev.rowRef !== next.rowRef ||
     prev.fmtTime !== next.fmtTime
   ) {

@@ -97,6 +97,8 @@ interface ActivityViewProps {
   onInspectTrace?: (traceId: string) => void;
   traceAgentById?: Readonly<Record<string, AgentKind>>;
   traceTokenTotalsById?: Readonly<Record<string, TraceTokenTotalsSnapshot | undefined>>;
+  traceParentById?: Readonly<Record<string, string>>;
+  traceLabelById?: Readonly<Record<string, string>>;
   selectedHeatmapMetric?: ActivityHeatmapMetric | null;
   selectedHeatmapColor?: string | null;
   onSelectHeatmapMetric?: (metric: ActivityHeatmapMetric | null) => void;
@@ -447,6 +449,7 @@ interface SessionSegment {
   lastLabel: string;
   agent: AgentKind;
   eventBackground: string;
+  groupedSubagentCount?: number;
 }
 
 interface TimelineCompressionResult {
@@ -525,22 +528,43 @@ function buildCompressedColumnTemplate(rows: ActivityTimelineRowModel[], binMinu
 export function buildSessionSegments(
   rows: ActivityTimelineRowModel[],
   traceAgentById: Readonly<Record<string, AgentKind>> | undefined,
+  options?: { groupByParentById?: Readonly<Record<string, string>> },
 ): { segments: SessionSegment[]; laneCount: number } {
-  const binIndexesByTraceId = new Map<string, number[]>();
+  const parentMap = options?.groupByParentById;
+  const binIndexSetByTraceId = new Map<string, Set<number>>();
+  const groupedSubagentsByRoot = new Map<string, Set<string>>();
   for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
     const row = rows[rowIndex];
     if (!row) continue;
-    for (const traceId of row.activeTraceIds) {
-      const bucket = binIndexesByTraceId.get(traceId);
-      if (bucket) bucket.push(rowIndex);
-      else binIndexesByTraceId.set(traceId, [rowIndex]);
+    for (const rawTraceId of row.activeTraceIds) {
+      const mappedRootId = parentMap?.[rawTraceId];
+      const traceId = mappedRootId && mappedRootId !== rawTraceId ? mappedRootId : rawTraceId;
+      if (mappedRootId && mappedRootId !== rawTraceId) {
+        let children = groupedSubagentsByRoot.get(traceId);
+        if (!children) {
+          children = new Set();
+          groupedSubagentsByRoot.set(traceId, children);
+        }
+        children.add(rawTraceId);
+      }
+      let bucket = binIndexSetByTraceId.get(traceId);
+      if (!bucket) {
+        bucket = new Set();
+        binIndexSetByTraceId.set(traceId, bucket);
+      }
+      bucket.add(rowIndex);
     }
+  }
+
+  const binIndexesByTraceId = new Map<string, number[]>();
+  for (const [traceId, set] of binIndexSetByTraceId.entries()) {
+    binIndexesByTraceId.set(traceId, Array.from(set).sort((left, right) => left - right));
   }
 
   const rawSegments: Omit<SessionSegment, "laneIndex">[] = [];
   for (const [traceId, indexes] of binIndexesByTraceId.entries()) {
     if (indexes.length === 0) continue;
-    indexes.sort((left, right) => left - right);
+    const groupedSubagentCount = groupedSubagentsByRoot.get(traceId)?.size ?? 0;
     let runStart = indexes[0] ?? 0;
     let runEnd = runStart;
     for (let idx = 1; idx < indexes.length; idx += 1) {
@@ -557,6 +581,7 @@ export function buildSessionSegments(
         lastLabel: rows[runEnd]?.timeLabel ?? "",
         agent: traceAgentById?.[traceId] ?? "unknown",
         eventBackground: buildSegmentEventBackground(rows, runStart, runEnd),
+        ...(groupedSubagentCount > 0 ? { groupedSubagentCount } : {}),
       });
       runStart = next;
       runEnd = next;
@@ -569,6 +594,7 @@ export function buildSessionSegments(
       lastLabel: rows[runEnd]?.timeLabel ?? "",
       agent: traceAgentById?.[traceId] ?? "unknown",
       eventBackground: buildSegmentEventBackground(rows, runStart, runEnd),
+      ...(groupedSubagentCount > 0 ? { groupedSubagentCount } : {}),
     });
   }
 
@@ -630,6 +656,8 @@ export function ActivityView({
   onInspectTrace,
   traceAgentById,
   traceTokenTotalsById,
+  traceParentById,
+  traceLabelById,
   selectedHeatmapMetric: controlledSelectedHeatmapMetric,
   selectedHeatmapColor: controlledSelectedHeatmapColor,
   onSelectHeatmapMetric,
@@ -996,10 +1024,27 @@ export function ActivityView({
     [effectiveActivityWeek, traceAgentById, traceTokenTotalsById],
   );
   const yearlyUsageSummary = effectiveActivityYear?.usageSummary ?? null;
+  const [subagentLaneMode, setSubagentLaneMode] = useState<"grouped" | "separate">("grouped");
+  const hasLinkedSubagentsInDay = useMemo(() => {
+    if (!model || !traceParentById) return false;
+    for (const row of model.rows) {
+      for (const id of row.activeTraceIds) {
+        if (traceParentById[id] && traceParentById[id] !== id) return true;
+      }
+    }
+    return false;
+  }, [model, traceParentById]);
   const binCount = model?.rows.length ?? 0;
   const { segments, laneCount } = useMemo(
-    () => (model ? buildSessionSegments(model.rows, traceAgentById) : { segments: [], laneCount: 1 }),
-    [model, traceAgentById],
+    () =>
+      model
+        ? buildSessionSegments(
+            model.rows,
+            traceAgentById,
+            subagentLaneMode === "grouped" && traceParentById ? { groupByParentById: traceParentById } : undefined,
+          )
+        : { segments: [], laneCount: 1 },
+    [model, subagentLaneMode, traceAgentById, traceParentById],
   );
   const { columnTemplate, hasCompressedIdleGap } = useMemo(
     () =>
@@ -1142,6 +1187,16 @@ export function ActivityView({
               <div className="activity-day-head">
                 <div className="mono activity-day-title">Daily Activity</div>
                 <section className="activity-legend" aria-label="session colors and no-agent state">
+                  {hasLinkedSubagentsInDay && (
+                    <label className="mono checkbox activity-subagent-group-toggle">
+                      <input
+                        type="checkbox"
+                        checked={subagentLaneMode === "grouped"}
+                        onChange={(event) => setSubagentLaneMode(event.target.checked ? "grouped" : "separate")}
+                      />
+                      <span>group subagents</span>
+                    </label>
+                  )}
                   <span className="mono activity-legend-title">each session has its own color</span>
                   <span className="mono activity-legend-item no-agents">
                     <span className="activity-legend-empty-swatch" aria-hidden="true" />
@@ -1171,6 +1226,8 @@ export function ActivityView({
                     />
                   ))}
                   {segments.map((segment) => {
+                    const displayLabel = traceLabelById?.[segment.traceId] || segment.traceId;
+                    const subBadge = segment.groupedSubagentCount ? ` (+${segment.groupedSubagentCount} sub)` : "";
                     return (
                       <button
                         key={`${segment.traceId}-${segment.startIndex}-${segment.endIndex}`}
@@ -1185,10 +1242,10 @@ export function ActivityView({
                           "--activity-session-background": segment.eventBackground,
                           "--activity-session-color": sessionColor(segment.traceId),
                         } as CSSProperties}
-                        title={`${segment.traceId} · ${segment.agent} · ${segment.firstLabel}-${segment.lastLabel}`}
+                        title={`${displayLabel}${subBadge} · ${segment.agent} · ${segment.firstLabel}-${segment.lastLabel}`}
                         aria-label={`Inspect ${segment.traceId} from ${segment.firstLabel} to ${segment.lastLabel}`}
                       >
-                        <span className="mono activity-segment-label">{showSegmentLabels ? segment.traceId : ""}</span>
+                        <span className="mono activity-segment-label">{showSegmentLabels ? `${displayLabel}${subBadge}` : ""}</span>
                       </button>
                     );
                   })}
