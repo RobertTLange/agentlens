@@ -3872,6 +3872,24 @@ describe("App sessions list live motion", () => {
     expect(row.querySelector(".trace-meta")).toBeNull();
   });
 
+  it("renders project pill and session topic title when available and filters by project on click", async () => {
+    tracesById["trace-c"] = {
+      ...tracesById["trace-c"]!,
+      cwd: "/Users/rob/Dropbox/projects/agentlens",
+      projectName: "agentlens",
+      title: "Fix PR #38 drawer clipping",
+    };
+    tracePagesById["trace-c"] = makeTracePage(tracesById["trace-c"]!);
+    render(<App />);
+    await waitFor(() => expect(document.querySelectorAll(".trace-row").length).toBe(3));
+
+    const row = getTraceRow("trace-c");
+    expect(row.querySelector(".trace-project-pill")?.textContent).toBe("agentlens");
+    expect(row.querySelector(".trace-session-name")?.textContent).toBe("Fix PR #38 drawer clipping");
+    fireEvent.click(row.querySelector(".trace-project-pill") as HTMLButtonElement);
+    await waitFor(() => expect(document.querySelectorAll(".trace-row").length).toBe(1));
+  });
+
   it("shows a copy icon in expanded path view and copies the full path", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(window.navigator, "clipboard", {

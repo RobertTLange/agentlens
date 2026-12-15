@@ -563,7 +563,7 @@ export function App(): JSX.Element {
       if (sessionAgentFilter && trace.agent !== sessionAgentFilter) return false;
       const q = query.trim().toLowerCase();
       if (!q) return true;
-      const search = `${trace.path}\n${trace.agent}\n${trace.sessionId}\n${trace.id}`.toLowerCase();
+      const search = `${trace.title ?? ""}\n${trace.projectName ?? ""}\n${trace.cwd ?? ""}\n${trace.path}\n${trace.agent}\n${trace.sessionId}\n${trace.id}`.toLowerCase();
       return search.includes(q);
     },
     [query, sessionAgentFilter, sessionStatusFilter],
@@ -701,7 +701,15 @@ export function App(): JSX.Element {
   }, [selectedId]);
   const selectedTraceSummaryStamp = selectedTraceSummary ? buildTraceSummaryStamp(selectedTraceSummary) : "";
   const selectedTracePulseSeq = selectedTraceSummary ? (pulseSeqByTraceId[selectedTraceSummary.id] ?? 0) : 0;
-  const selectedTraceLabel = selectedTraceSummary?.sessionId || selectedTraceSummary?.id || selectedAdHocPath || "";
+  const selectedTraceLabel = selectedTraceSummary
+    ? selectedTraceSummary.title
+      ? selectedTraceSummary.projectName
+        ? `${selectedTraceSummary.projectName} · ${selectedTraceSummary.title}`
+        : selectedTraceSummary.title
+      : selectedTraceSummary.projectName
+        ? `${selectedTraceSummary.projectName} · ${selectedTraceSummary.sessionId || selectedTraceSummary.id}`
+        : selectedTraceSummary.sessionId || selectedTraceSummary.id
+    : selectedAdHocPath || "";
   const selectedTraceEventCount = selectedTraceSummary?.eventCount ?? 0;
   const selectedTraceUpdatedMs = selectedTraceSummary
     ? Math.max(selectedTraceSummary.lastEventTs ?? 0, selectedTraceSummary.mtimeMs)
@@ -2252,6 +2260,9 @@ export function App(): JSX.Element {
         onInputSubmit={sendTraceInput}
         onTogglePath={toggleTracePathExpanded}
         onStop={stopTraceSession}
+        onFilterProject={(project) =>
+          setQuery((current) => (current.trim().toLowerCase() === project.toLowerCase() ? "" : project))
+        }
         rowRef={bindTraceRowRef(trace.id)}
         fmtTime={fmtTime}
       />
@@ -2452,7 +2463,7 @@ export function App(): JSX.Element {
             <input
               className="search"
               aria-label="Search sessions"
-              placeholder="Search session/path"
+              placeholder="Search project, topic, or path"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />

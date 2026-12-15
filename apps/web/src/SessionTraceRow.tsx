@@ -32,6 +32,7 @@ interface SessionTraceRowProps {
   onInputSubmit: (traceId: string, value: string) => void;
   onTogglePath: (traceId: string) => void;
   onStop: (traceId: string) => void;
+  onFilterProject?: (projectName: string) => void;
   rowRef: (node: HTMLDivElement | null) => void;
   fmtTime: (ms: number | null) => string;
 }
@@ -439,11 +440,19 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
     onInputSubmit,
     onTogglePath,
     onStop,
+    onFilterProject,
     rowRef,
     fmtTime,
   } = props;
   const traceIcon = iconForAgent(trace.agent);
-  const sessionName = trace.sessionId || trace.id;
+  const rawSessionId = trace.sessionId || trace.id;
+  const displayTitle = trace.title?.trim() || "";
+  const projectName = trace.projectName?.trim() || "";
+  const sessionName = displayTitle || rawSessionId;
+  const sessionNameTooltip = displayTitle
+    ? [displayTitle, trace.cwd || projectName, rawSessionId].filter(Boolean).join("\n")
+    : rawSessionId;
+  const shortSessionId = rawSessionId.length > 10 ? rawSessionId.slice(0, 8) : rawSessionId;
   const startMs = trace.firstEventTs ?? null;
   const updatedMs = Math.max(trace.lastEventTs ?? 0, trace.mtimeMs);
   const lastEventAge = formatCompactAge(trace.lastEventTs ?? null, nowMs);
@@ -531,9 +540,24 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
     >
       <div className={`trace-row-inner ${isPulseActive ? "pulse" : ""}`}>
         <div className="trace-topline">
-          <span className="trace-session-name mono" title={sessionName}>
-            {sessionName}
-          </span>
+          <div className="trace-title-group">
+            {projectName && (
+              <button
+                type="button"
+                className="trace-project-pill mono"
+                title={trace.cwd ? `Filter by project: ${trace.cwd}` : `Filter by project: ${projectName}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onFilterProject?.(projectName);
+                }}
+              >
+                {projectName}
+              </button>
+            )}
+            <span className={`trace-session-name ${displayTitle ? "is-titled" : "mono"}`} title={sessionNameTooltip}>
+              {sessionName}
+            </span>
+          </div>
           <div className="trace-topline-right">
             {activityStatus === "running" && (
               <span className="trace-running-indicator" role="img" aria-label="Session active" title="Session active">
@@ -684,7 +708,7 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
               path
             </button>
             <span className={`trace-path-text mono ${isPathExpanded ? "expanded" : ""}`} title={trace.path}>
-              {isPathExpanded ? trace.path : pathTail(trace.path)}
+              {isPathExpanded ? trace.path : displayTitle ? `${shortSessionId} · ${pathTail(trace.path)}` : pathTail(trace.path)}
             </span>
             {isPathExpanded && (
               <button

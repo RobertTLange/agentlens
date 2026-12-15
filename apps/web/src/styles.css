@@ -4867,7 +4867,11 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 .sessions-workspace .trace-row { padding: 12px 14px; }
 .sessions-workspace .trace-row.active { background: var(--trace-selected-bg); box-shadow: none; }
 .sessions-workspace .trace-row-inner { gap: 7px; }
-.sessions-workspace .trace-session-name { font-family: inherit; font-size: 0.8rem; font-weight: 600; }
+.sessions-workspace .trace-title-group { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
+.sessions-workspace .trace-project-pill { flex: 0 0 auto; max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface-raised); color: var(--secondary-ink); font-size: 0.62rem; font-weight: 600; line-height: 1.45; cursor: pointer; transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease; }
+.sessions-workspace .trace-project-pill:hover { border-color: var(--accent); color: var(--accent); background: var(--trace-selected-bg); }
+.sessions-workspace .trace-session-name { font-family: inherit; font-size: 0.8rem; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sessions-workspace .trace-session-name.is-titled { font-weight: 600; letter-spacing: -0.01em; }
 .sessions-workspace :is(.trace-agent-chip, .trace-status-chip, .trace-last-event-chip) { border: 0; background: transparent; padding: 0; text-transform: none; }
 .sessions-workspace .trace-agent-chip { color: var(--subtle-ink); }
 .sessions-workspace .trace-status-chip { display: inline-flex; align-items: center; gap: 5px; }
