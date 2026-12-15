@@ -65,7 +65,7 @@ const ACTIVITY_HEATMAP_METRICS: ActivityHeatmapMetric[] = ["sessions", "output_t
 const LIVE_STREAM_BATCH_FLUSH_MS = 64;
 const RAG_SEARCH_MODES = ["hybrid", "lexical", "semantic"] as const;
 const RAG_STATUSES = ["pending", "running", "complete", "stale", "failed", "skipped"] as const;
-const AGENT_KINDS = ["claude", "codex", "cursor", "opencode", "gemini", "antigravity", "pi", "unknown"] as const;
+const AGENT_KINDS = ["claude", "codex", "cursor", "opencode", "gemini", "antigravity", "pi", "sakana", "unknown"] as const;
 
 type StopSignal = "SIGINT" | "SIGTERM" | "SIGKILL";
 
@@ -444,13 +444,20 @@ function parseTraceIncludeMeta(value: string | undefined): boolean | undefined {
   return value === "1" || value === "true";
 }
 
-function parseTracePageOptions(query: { limit?: string; before?: string; include_meta?: string; payload?: string }): {
+function parseTracePageOptions(query: TracePageQuery): {
   limit?: number;
   before?: string;
+  after?: string;
   includeMeta?: boolean;
   eventPayload?: TraceEventPayloadMode;
 } {
-  const pageOptions: { limit?: number; before?: string; includeMeta?: boolean; eventPayload?: TraceEventPayloadMode } = {};
+  const pageOptions: {
+    limit?: number;
+    before?: string;
+    after?: string;
+    includeMeta?: boolean;
+    eventPayload?: TraceEventPayloadMode;
+  } = {};
   const includeMeta = parseTraceIncludeMeta(query.include_meta);
   if (includeMeta !== undefined) {
     pageOptions.includeMeta = includeMeta;
@@ -465,7 +472,18 @@ function parseTracePageOptions(query: { limit?: string; before?: string; include
   if (query.before) {
     pageOptions.before = query.before;
   }
+  if (query.after !== undefined && query.after !== "") {
+    pageOptions.after = query.after;
+  }
   return pageOptions;
+}
+
+interface TracePageQuery {
+  limit?: string;
+  before?: string;
+  after?: string;
+  include_meta?: string;
+  payload?: string;
 }
 
 function buildAdHocTraceConfig(baseConfig: AppConfig, traceFilePath: string): AppConfig {
@@ -538,7 +556,15 @@ function asSessionCwd(value: unknown): string {
 }
 
 export function inferSessionCwd(detail: SessionDetail): string {
+  const isSakana = detail.summary?.agent === "sakana";
   for (const event of detail.events) {
+    if (isSakana) {
+      if (event.rawType === "token_usage") {
+        const sakanaProject = asSessionCwd((event.raw as { _sakanaProject?: unknown })._sakanaProject);
+        if (sakanaProject) return sakanaProject;
+      }
+      continue;
+    }
     if (event.rawType !== "session_meta" && event.rawType !== "session") continue;
     const rawRecord = event.raw as { payload?: unknown; cwd?: unknown };
     const rawPayload = rawRecord.payload;
@@ -550,6 +576,13 @@ export function inferSessionCwd(detail: SessionDetail): string {
       cwd = asSessionCwd(rawRecord.cwd);
     }
     if (cwd) return cwd;
+  }
+  if (isSakana && detail.summary?.path) {
+    const normalizedPath = detail.summary.path.replace(/\\/g, "/");
+    const markerIndex = normalizedPath.toLowerCase().lastIndexOf("/.sakana/sessions/");
+    if (markerIndex > 0) {
+      return path.resolve(detail.summary.path.slice(0, markerIndex));
+    }
   }
   return "";
 }
@@ -1024,6 +1057,17 @@ function isExcludedAgentCommand(command: string, agent: TraceSummary["agent"]): 
   return isOpenCodeServeCommand(command);
 }
 
+function isSakanaCommand(command: string): boolean {
+  const normalized = normalizeCommand(command);
+  if (!normalized) return false;
+  const firstToken = normalized.split(/\s+/, 1)[0] ?? "";
+  const firstBaseName = firstToken.split("/").at(-1) ?? firstToken;
+  if (firstBaseName === "sakana" || firstBaseName === "sakanacode" || firstBaseName === "sakana-code") return true;
+  if (/\bexec\s+(?:\S*\/)?sakana(?:-?code)?(?:\s|$)/.test(normalized)) return true;
+  if (/(?:^|\bexec\s+)(?:[^\s]*\/)?sakana\s+code\.app\/contents\/macos\//.test(normalized)) return true;
+  return false;
+}
+
 function commandMatchesAgent(command: string, agent: TraceSummary["agent"]): boolean {
   const normalized = normalizeCommand(command);
   if (!normalized) return false;
@@ -1033,6 +1077,7 @@ function commandMatchesAgent(command: string, agent: TraceSummary["agent"]): boo
   if (agent === "gemini") return /\bgemini\b/.test(normalized);
   if (agent === "antigravity") return /\bagy\b|\bantigravity\b/.test(normalized);
   if (agent === "pi") return isPiCommand(normalized);
+  if (agent === "sakana") return isSakanaCommand(normalized);
   if (agent === "opencode") return /\bopencode\b/.test(normalized);
   return false;
 }
@@ -1924,6 +1969,9 @@ async function resolveSessionProcessPids(
   if (matchedPids.length === 0 && summary.agent === "pi") {
     matchedPids = await findAgentProcessPidsBySessionId(summary.sessionId, "pi", identity, requesterPid);
   }
+  if (matchedPids.length === 0 && summary.agent === "sakana") {
+    matchedPids = await findAgentProcessPidsBySessionId(summary.sessionId, "sakana", identity, requesterPid);
+  }
   if (matchedPids.length === 0 && sessionCwd) {
     matchedPids = await findAgentProjectProcessPids(
       sessionCwd,
@@ -2608,12 +2656,22 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
     }
   });
 
+  // A session asked for by id may still wait for startup hydration: load it now, once.
+  const resolveTraceIdHydrating = async (id: string): Promise<string> => {
+    try {
+      return traceIndex.resolveId(id);
+    } catch (error) {
+      if (await traceIndex.hydrateMatching(id)) return traceIndex.resolveId(id);
+      throw error;
+    }
+  };
+
   server.get("/api/trace/:id", async (request, reply) => {
     const params = request.params as { id: string };
-    const query = request.query as { limit?: string; before?: string; include_meta?: string; payload?: string };
+    const query = request.query as TracePageQuery;
 
     try {
-      const resolvedId = traceIndex.resolveId(params.id);
+      const resolvedId = await resolveTraceIdHydrating(params.id);
       const pageOptions = parseTracePageOptions(query);
       const page = traceIndex.getTracePage(resolvedId, pageOptions);
       return page;

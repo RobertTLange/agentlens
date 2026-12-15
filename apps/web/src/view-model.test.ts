@@ -104,6 +104,7 @@ describe("web view model", () => {
     expect(iconForAgent("gemini")).toBe("/icons/gemini.svg");
     expect(iconForAgent("antigravity")).toBe("/icons/antigravity.png");
     expect(iconForAgent("pi")).toBe("/icons/pi.png");
+    expect(iconForAgent("sakana")).toBe("/icons/sakana.png");
     expect(iconForAgent("unknown")).toBeNull();
   });
 

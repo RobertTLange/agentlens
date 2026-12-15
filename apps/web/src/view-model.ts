@@ -20,6 +20,7 @@ const AGENT_ICON_BY_KIND: Record<AgentKind, string | null> = {
   gemini: "/icons/gemini.svg",
   antigravity: "/icons/antigravity.png",
   pi: "/icons/pi.png",
+  sakana: "/icons/sakana.png",
   unknown: null,
 };
 

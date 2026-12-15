@@ -10,6 +10,7 @@ import { GeminiParser } from "./gemini.js";
 import { GenericParser } from "./generic.js";
 import { OpencodeParser } from "./opencode.js";
 import { PiParser } from "./pi.js";
+import { SakanaParser } from "./sakana.js";
 
 export class ParserRegistry {
   private readonly parsers: TraceParser[];
@@ -23,6 +24,7 @@ export class ParserRegistry {
       new GeminiParser(),
       new AntigravityParser(),
       new PiParser(),
+      new SakanaParser(),
       new GenericParser(),
     ];
   }

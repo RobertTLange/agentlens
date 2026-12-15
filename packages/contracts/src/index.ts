@@ -1,4 +1,13 @@
-export type AgentKind = "claude" | "codex" | "cursor" | "opencode" | "gemini" | "antigravity" | "pi" | "unknown";
+export type AgentKind =
+  | "claude"
+  | "codex"
+  | "cursor"
+  | "opencode"
+  | "gemini"
+  | "antigravity"
+  | "pi"
+  | "sakana"
+  | "unknown";
 
 export type EventKind =
   | "system"
@@ -536,6 +545,8 @@ export interface TracePage {
   nextBefore: string;
   liveCursor: string;
   eventPayload?: TraceEventPayloadMode;
+  /** Set when the page was asked for with `after`: the cursor the page starts at. */
+  afterCursor?: string;
 }
 
 export type IndexStartupPhase = "cold" | "bootstrapping" | "hydrating" | "ready" | "failed";

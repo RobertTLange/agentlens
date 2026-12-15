@@ -28,6 +28,7 @@ sessionLogDirectories = [
   { directory = "~/.gemini", logType = "gemini" },
   { directory = "~/.gemini/antigravity-cli", logType = "antigravity" },
   { directory = "~/.pi", logType = "pi" },
+  { directory = "~/.sakana", logType = "sakana" },
   { directory = "~/.local/share/opencode", logType = "opencode" }
 ]
 
@@ -103,6 +104,15 @@ excludeGlobs = []
 maxDepth = 8
 agentHint = "pi"
 
+[sources.sakana_sessions]
+name = "sakana_sessions"
+enabled = true
+roots = ["~/.sakana"]
+includeGlobs = ["sessions/*.jsonl"]
+excludeGlobs = ["**/*.events.jsonl"]
+maxDepth = 4
+agentHint = "sakana"
+
 [traceInspector]
 includeMetaDefault = false
 topModelCount = 3
@@ -143,7 +153,7 @@ searchCandidateMultiplier = 8
 rrfK = 60
 
 [analysis]
-skillRoots = ["~/.codex/skills", "~/.claude/skills"]
+skillRoots = ["~/.codex/skills", "~/.claude/skills", "~/.sakana/skills"]
 topSessionLimit = 20
 
 [cost]
@@ -266,6 +276,33 @@ outputPer1MUsd = 5
 reasoningOutputPer1MUsd = 0
 contextWindowTokens = 200000
 
+[[cost.modelRates]]
+model = "fugu-max"
+inputPer1MUsd = 1
+cachedReadPer1MUsd = 0.1
+cachedCreatePer1MUsd = 0
+outputPer1MUsd = 4.5
+reasoningOutputPer1MUsd = 0
+contextWindowTokens = 1000000
+
+[[cost.modelRates]]
+model = "fugu-max-v1.0"
+inputPer1MUsd = 2
+cachedReadPer1MUsd = 0.25
+cachedCreatePer1MUsd = 0
+outputPer1MUsd = 6
+reasoningOutputPer1MUsd = 0
+contextWindowTokens = 1000000
+
+[[cost.modelRates]]
+model = "fugu-max-v2.0"
+inputPer1MUsd = 1
+cachedReadPer1MUsd = 0.1
+cachedCreatePer1MUsd = 0
+outputPer1MUsd = 4.5
+reasoningOutputPer1MUsd = 0
+contextWindowTokens = 1000000
+
 [models]
 defaultContextWindowTokens = 200000
 contextWindows = [
@@ -277,5 +314,8 @@ contextWindows = [
   { model = "claude-opus-4.6", contextWindowTokens = 200000 },
   { model = "claude-sonnet-4-5-20250929", contextWindowTokens = 200000 },
   { model = "claude-sonnet-4.6", contextWindowTokens = 200000 },
-  { model = "claude-haiku-4.5", contextWindowTokens = 200000 }
+  { model = "claude-haiku-4.5", contextWindowTokens = 200000 },
+  { model = "fugu-max", contextWindowTokens = 1000000 },
+  { model = "fugu-max-v1.0", contextWindowTokens = 1000000 },
+  { model = "fugu-max-v2.0", contextWindowTokens = 1000000 }
 ]

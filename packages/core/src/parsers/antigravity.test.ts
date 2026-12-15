@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { mergeConfig } from "../config.js";
 import type { DiscoveredTraceFile } from "../discovery.js";
+import { deriveSessionMetrics } from "../metrics.js";
 import { AntigravityParser } from "./antigravity.js";
 
 function makeDiscoveredFile(
@@ -159,5 +161,121 @@ describe("AntigravityParser", () => {
     expect(output.events[0]?.preview).toBe("first line");
     expect(output.events[0]?.textBlocks).toEqual([longContent]);
     expect(output.events[0]?.searchText).toContain("tail marker");
+  });
+
+  it("shows what the user typed, without Antigravity's request wrapper and metadata", () => {
+    const parser = new AntigravityParser();
+    const content = [
+      "<USER_REQUEST>\nhi there\nsecond line\n</USER_REQUEST>",
+      "<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-04T12:34:19+01:00.\n</ADDITIONAL_METADATA>",
+      "<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection`.\n</USER_SETTINGS_CHANGE>",
+    ].join("\n");
+    const text = JSON.stringify({
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-04T11:34:19Z",
+      content,
+    });
+
+    const [event] = parser.parse(makeDiscoveredFile(), text).events;
+
+    expect(event?.eventKind).toBe("user");
+    expect(event?.preview).toBe("hi there");
+    expect(event?.textBlocks).toEqual(["hi there\nsecond line"]);
+    expect(event?.raw).toMatchObject({ content });
+  });
+
+  it("reports the tokens, model and cost that model response rows carry", () => {
+    const parser = new AntigravityParser();
+    const text = [
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: "2026-12-04T11:34:19Z",
+        content: "<USER_REQUEST>\nlist the repo\n</USER_REQUEST>",
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-12-04T11:34:19Z",
+        model: "gemini-4-hydrogen-high",
+        input_tokens: 12_000,
+        cache_read_tokens: 0,
+        output_tokens: 70,
+        content: "Listing it.",
+        // The tool call shares this row: its tokens count once.
+        tool_calls: [{ name: "list_dir", args: { DirectoryPath: "." } }],
+      },
+      {
+        step_index: 2,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-12-04T11:34:48Z",
+        model: "gemini-4-hydrogen-high",
+        input_tokens: 2_000,
+        cache_read_tokens: 10_000,
+        output_tokens: 30,
+        content: "Done.",
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join("\n");
+    const config = mergeConfig({
+      models: { defaultContextWindowTokens: 200_000, contextWindows: [{ model: "gemini-4-hydrogen", contextWindowTokens: 1_000_000 }] },
+      cost: {
+        enabled: true,
+        currency: "USD",
+        unknownModelPolicy: "n_a",
+        modelRates: [
+          {
+            model: "gemini-4-hydrogen",
+            inputPer1MUsd: 1.5,
+            outputPer1MUsd: 7.5,
+            cachedReadPer1MUsd: 0.075,
+            cachedCreatePer1MUsd: 0,
+            reasoningOutputPer1MUsd: 0,
+            contextWindowTokens: 1_000_000,
+          },
+        ],
+      },
+    });
+
+    const metrics = deriveSessionMetrics(parser.parse(makeDiscoveredFile(), text).events, "antigravity", config);
+
+    expect(metrics.tokenTotals).toMatchObject({
+      inputTokens: 14_000,
+      cachedReadTokens: 10_000,
+      outputTokens: 100,
+      totalTokens: 24_100,
+    });
+    expect(metrics.modelTokenSharesTop).toEqual([{ model: "gemini-4-hydrogen-high", tokens: 24_100, percent: 100 }]);
+    // The larger prompt (2,000 + 10,000 cached) of a 1M window.
+    expect(metrics.contextWindowPct).toBeCloseTo(1.2);
+    // 14,000 input at $1.5/M + 10,000 cached at $0.075/M + 100 output at $7.5/M
+    expect(metrics.costEstimateUsd).toBeCloseTo(0.0225, 6);
+  });
+
+  it("reports no usage for transcripts written before rows carried token counts", () => {
+    const parser = new AntigravityParser();
+    const text = JSON.stringify({
+      step_index: 0,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-06-17T18:49:13.000Z",
+      content: "Plan ready.",
+    });
+
+    const metrics = deriveSessionMetrics(parser.parse(makeDiscoveredFile(), text).events, "antigravity", mergeConfig());
+
+    expect(metrics.tokenTotals.totalTokens).toBe(0);
+    expect(metrics.modelTokenSharesTop).toEqual([]);
   });
 });

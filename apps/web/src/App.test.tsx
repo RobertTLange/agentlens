@@ -383,7 +383,7 @@ function makeActivityDay(): AgentActivityDay {
         heatmapValue: 2,
         activeTraceIds: ["trace-c", "trace-a"],
         primaryTraceId: "trace-c",
-        activeByAgent: { claude: 1, codex: 1, cursor: 0, opencode: 0, gemini: 0, antigravity: 0, pi: 0, unknown: 0 },
+        activeByAgent: { claude: 1, codex: 1, cursor: 0, opencode: 0, gemini: 0, antigravity: 0, pi: 0, sakana: 0, unknown: 0 },
         eventCount: 2,
         eventKindCounts: { system: 0, assistant: 2, user: 0, tool_use: 0, tool_result: 0, reasoning: 0, compaction: 0, meta: 0 },
         dominantAgent: "codex",
@@ -397,7 +397,7 @@ function makeActivityDay(): AgentActivityDay {
         heatmapValue: 0,
         activeTraceIds: [],
         primaryTraceId: "",
-        activeByAgent: { claude: 0, codex: 0, cursor: 0, opencode: 0, gemini: 0, antigravity: 0, pi: 0, unknown: 0 },
+        activeByAgent: { claude: 0, codex: 0, cursor: 0, opencode: 0, gemini: 0, antigravity: 0, pi: 0, sakana: 0, unknown: 0 },
         eventCount: 0,
         eventKindCounts: { system: 0, assistant: 0, user: 0, tool_use: 0, tool_result: 0, reasoning: 0, compaction: 0, meta: 0 },
         dominantAgent: "none",
@@ -411,7 +411,7 @@ function makeActivityDay(): AgentActivityDay {
         heatmapValue: 1,
         activeTraceIds: ["trace-a"],
         primaryTraceId: "trace-a",
-        activeByAgent: { claude: 0, codex: 0, cursor: 1, opencode: 0, gemini: 0, antigravity: 0, pi: 0, unknown: 0 },
+        activeByAgent: { claude: 0, codex: 0, cursor: 1, opencode: 0, gemini: 0, antigravity: 0, pi: 0, sakana: 0, unknown: 0 },
         eventCount: 1,
         eventKindCounts: { system: 0, assistant: 0, user: 0, tool_use: 1, tool_result: 0, reasoning: 0, compaction: 0, meta: 0 },
         dominantAgent: "cursor",
@@ -425,7 +425,7 @@ function makeActivityDay(): AgentActivityDay {
         heatmapValue: 0,
         activeTraceIds: [],
         primaryTraceId: "",
-        activeByAgent: { claude: 0, codex: 0, cursor: 0, opencode: 0, gemini: 0, antigravity: 0, pi: 0, unknown: 0 },
+        activeByAgent: { claude: 0, codex: 0, cursor: 0, opencode: 0, gemini: 0, antigravity: 0, pi: 0, sakana: 0, unknown: 0 },
         eventCount: 0,
         eventKindCounts: { system: 0, assistant: 0, user: 0, tool_use: 0, tool_result: 0, reasoning: 0, compaction: 0, meta: 0 },
         dominantAgent: "none",
@@ -475,6 +475,7 @@ function makeActivityWeek(): AgentActivityWeek {
     gemini: 0,
     antigravity: 0,
     pi: 0,
+    sakana: 0,
     unknown: 0,
   });
   const emptyEventCounts = (): Record<EventKind, number> => ({
@@ -567,6 +568,7 @@ function makeActivityYear(): AgentActivityYear {
     gemini: 0,
     antigravity: 0,
     pi: 0,
+    sakana: 0,
     unknown: 0,
   });
   const emptyEventCounts = (): Record<EventKind, number> => ({
@@ -2856,7 +2858,7 @@ describe("App sessions list live motion", () => {
           heatmapValue: isActive ? 1 : 0,
           activeTraceIds: traceId ? [traceId] : [],
           primaryTraceId: traceId,
-          activeByAgent: { claude: 0, codex: isActive ? 1 : 0, cursor: 0, opencode: 0, gemini: 0, antigravity: 0, pi: 0, unknown: 0 },
+          activeByAgent: { claude: 0, codex: isActive ? 1 : 0, cursor: 0, opencode: 0, gemini: 0, antigravity: 0, pi: 0, sakana: 0, unknown: 0 },
           eventCount: isActive ? 1 : 0,
           eventKindCounts: {
             system: 0,
@@ -2939,7 +2941,7 @@ describe("App sessions list live motion", () => {
               activeSessionCount: 1,
               activeTraceIds: ["trace-hidden"],
               primaryTraceId: "trace-hidden",
-              activeByAgent: { claude: 0, codex: 1, cursor: 0, opencode: 0, gemini: 0, antigravity: 0, pi: 0, unknown: 0 },
+              activeByAgent: { claude: 0, codex: 1, cursor: 0, opencode: 0, gemini: 0, antigravity: 0, pi: 0, sakana: 0, unknown: 0 },
               dominantAgent: "codex",
             }
           : bin,
@@ -3082,6 +3084,26 @@ describe("App sessions list live motion", () => {
       expect(requestedUrls.some((url) => url.includes(`/api/tracefile?path=${encodedPath}`))).toBe(true),
     );
     expect(document.querySelector(".detail-head-meta")?.textContent).toContain(tracePage.summary.path);
+    expect(window.location.pathname).toBe(`/trace-file/${encodedPath}`);
+  });
+
+  it("keeps a /trace-file/<encoded> deep link when the live stream answers before the trace list", async () => {
+    const tracePage = tracePagesById["trace-a"];
+    if (!tracePage) throw new Error("missing trace-a page");
+    const encodedPath = encodeBase64UrlUtf8(tracePage.summary.path);
+    window.history.replaceState(null, "", `/trace-file/${encodedPath}`);
+
+    render(<App />);
+    const source = MockEventSource.instances[0];
+    if (!source) throw new Error("missing event source");
+    act(() => {
+      source.emit("snapshot", { traces: Object.values(tracesById) });
+    });
+
+    await waitFor(() =>
+      expect(requestedUrls.some((url) => url.includes(`/api/tracefile?path=${encodedPath}`))).toBe(true),
+    );
+    await waitFor(() => expect(document.querySelector(".detail-head-meta")?.textContent).toContain(tracePage.summary.path));
     expect(window.location.pathname).toBe(`/trace-file/${encodedPath}`);
   });
 

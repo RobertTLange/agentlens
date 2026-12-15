@@ -10,7 +10,7 @@ import {
   type AnalysisSubagentBarRow,
 } from "./analysis-view-model.js";
 
-const AGENT_OPTIONS: Array<AgentKind | ""> = ["", "codex", "claude", "cursor", "gemini", "antigravity", "opencode", "pi", "unknown"];
+const AGENT_OPTIONS: Array<AgentKind | ""> = ["", "codex", "claude", "cursor", "gemini", "antigravity", "opencode", "pi", "sakana", "unknown"];
 const SINCE_OPTIONS = ["", "24h", "7d", "30d", "custom"] as const;
 const DEFAULT_SINCE_MODE: (typeof SINCE_OPTIONS)[number] = "7d";
 
@@ -301,7 +301,7 @@ export function AnalysisView({ onInspectTrace }: AnalysisViewProps): JSX.Element
       {error && <div className="analysis-notice" role="alert">{error}</div>}
       {loading && !analysis && !error && <LoadingPanel since={since} />}
       {noTraces && <div className="analysis-notice">No sessions indexed for this selection. Try a wider time range or select all agents.</div>}
-      {noSupported && <div className="analysis-notice">No supported sessions in this selection. Skill and delegation detection currently covers Codex and Claude; other agents still appear in Source mix.</div>}
+      {noSupported && <div className="analysis-notice">No supported sessions in this selection. Skill and delegation detection currently covers Codex, Claude, and Sakana; other agents still appear in Source mix.</div>}
       {noObserved && !noTraces && !noSupported && <div className="analysis-notice">No skills or subagents observed in this selection. Try a wider range, or inspect a session to see its raw activity.</div>}
 
       {analysis && (
@@ -319,7 +319,7 @@ export function AnalysisView({ onInspectTrace }: AnalysisViewProps): JSX.Element
               <section className="analysis-overview" aria-label="Analysis overview">
                 <div className="analysis-section-title">
                   <h2>Analysis overview</h2>
-                  <span className="mono">detectors: codex, claude</span>
+                  <span className="mono">detectors: codex, claude, sakana</span>
                 </div>
                 <div className="analysis-overview-grid">
                   {dashboard.overview.map((metric) => (
@@ -575,7 +575,7 @@ export function AnalysisView({ onInspectTrace }: AnalysisViewProps): JSX.Element
           </details>
 
           <section className="analysis-coverage-note mono">
-            Supported detectors: codex, claude. Other source agents are scanned and marked unsupported for v1-specific detection.
+            Supported detectors: codex, claude, sakana. Other source agents are scanned and marked unsupported for v1-specific detection.
           </section>
         </>
       )}

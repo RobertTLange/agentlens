@@ -413,7 +413,11 @@ export function App(): JSX.Element {
   const [activeAdHocEncodedPath, setActiveAdHocEncodedPath] = useState(() =>
     typeof window === "undefined" ? "" : adHocEncodedPathFromLocationPathname(window.location.pathname),
   );
-  const [selectedId, setSelectedId] = useState("");
+  // A /trace-file/ link is selected from the first render: the stream and the trace
+  // list both select the newest trace when nothing is selected, whichever answers first.
+  const [selectedId, setSelectedId] = useState(() =>
+    activeAdHocEncodedPath ? `${AD_HOC_TRACE_ID_PREFIX}${activeAdHocEncodedPath}` : "",
+  );
   const [page, setPage] = useState<TracePage | null>(null);
   const [status, setStatus] = useState("Loading...");
   const [deepLinkWarning, setDeepLinkWarning] = useState("");
@@ -1181,11 +1185,7 @@ export function App(): JSX.Element {
         setStartup(overviewResp.startup);
         setTraces(sorted);
         setSessionRenderTraces(sorted);
-        setSelectedId((prev) => {
-          if (prev) return prev;
-          if (activeAdHocEncodedPath) return `${AD_HOC_TRACE_ID_PREFIX}${activeAdHocEncodedPath}`;
-          return sorted[0]?.id || "";
-        });
+        setSelectedId((prev) => prev || sorted[0]?.id || "");
         setStatus(`Loaded ${sorted.length} traces`);
       } catch (error) {
         setStatus(`Failed: ${String(error)}`);
@@ -1459,7 +1459,7 @@ export function App(): JSX.Element {
     return () => {
       source.close();
     };
-  }, [activeAdHocEncodedPath, applyManualStopOverride, removeTraceRow, scheduleSessionRender]);
+  }, [applyManualStopOverride, removeTraceRow, scheduleSessionRender]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -2204,7 +2204,7 @@ export function App(): JSX.Element {
   };
 
   const eventKindFilterControl = (
-<div className="event-kind-filter" ref={eventTypeFilterRef}>
+    <div className="event-kind-filter" ref={eventTypeFilterRef}>
                   <button
                     type="button"
                     className="mono event-kind-filter-trigger"

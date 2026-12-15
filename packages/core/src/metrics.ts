@@ -1,5 +1,6 @@
 import type { AgentKind, AppConfig, ModelCallUsage, ModelTokenShare, NormalizedEvent, TokenTotals } from "@agentlens/contracts";
 import { estimateUsageCost, resolveContextWindowTokens } from "./pricing.js";
+import { serviceTierMultiplier } from "./serviceTier.js";
 import { asRecord, asString } from "./utils.js";
 
 export interface SessionUsagePoint {
@@ -349,6 +350,13 @@ function deriveClaudeMetrics(events: NormalizedEvent[], config: AppConfig): Sess
   };
 }
 
+// The service tier a thread_settings_applied row sets; rows without settings keep the current one.
+function codexServiceTier(payload: Record<string, unknown>, current: string): string {
+  const settings = asRecord(payload.thread_settings);
+  if (!("service_tier" in settings)) return current;
+  return asString(settings.service_tier);
+}
+
 function deriveCodexMetrics(events: NormalizedEvent[], config: AppConfig): SessionMetrics {
   const resolveWindow = contextWindowResolver(config);
   const rows: Array<{ raw: Record<string, unknown>; event: NormalizedEvent }> = [];
@@ -360,6 +368,7 @@ function deriveCodexMetrics(events: NormalizedEvent[], config: AppConfig): Sessi
   }
 
   let currentModel = "";
+  let currentServiceTier = "";
   let latestTotals = emptyTokenTotals();
   let prevTotalTokens: number | null = null;
   let previousCallUsage: Record<string, unknown> | undefined;
@@ -380,7 +389,12 @@ function deriveCodexMetrics(events: NormalizedEvent[], config: AppConfig): Sessi
 
     if (rowType !== "event_msg") continue;
     const payload = asRecord(row.payload);
-    if (asString(payload.type).toLowerCase() !== "token_count") continue;
+    const payloadType = asString(payload.type).toLowerCase();
+    if (payloadType === "thread_settings_applied") {
+      currentServiceTier = codexServiceTier(payload, currentServiceTier);
+      continue;
+    }
+    if (payloadType !== "token_count") continue;
 
     const info = asRecord(payload.info);
     const totalUsage = asRecord(info.total_token_usage);
@@ -417,7 +431,7 @@ function deriveCodexMetrics(events: NormalizedEvent[], config: AppConfig): Sessi
     }
 
     if (currentModel) {
-      const cost = estimateUsageCost(
+      const standardCost = estimateUsageCost(
         {
           model: currentModel,
           promptTokens: fallbackPromptTokens,
@@ -429,6 +443,8 @@ function deriveCodexMetrics(events: NormalizedEvent[], config: AppConfig): Sessi
         },
         config.cost,
       );
+      const cost =
+        standardCost === null ? null : standardCost * serviceTierMultiplier(currentServiceTier, event.timestampMs);
       if (cost === null) {
         costKnown = false;
       } else {
@@ -636,12 +652,22 @@ function deriveCursorMetrics(events: NormalizedEvent[], config: AppConfig): Sess
   };
 }
 
-function deriveGeminiMetrics(events: NormalizedEvent[], config: AppConfig): SessionMetrics {
+interface RowUsage {
+  model: string;
+  totals: TokenTotals;
+}
+
+/** Sums the usage that log rows report themselves, once per row; `usageOf` returns null for rows without any. */
+function deriveReportedUsageMetrics(
+  events: NormalizedEvent[],
+  config: AppConfig,
+  agent: AgentKind,
+  usageOf: (raw: Record<string, unknown>) => RowUsage | null,
+): SessionMetrics {
   const resolveWindow = contextWindowResolver(config);
   const totals = emptyTokenTotals();
   const modelBreakdown = new Map<string, TokenTotals>();
   let maxContextPct: number | null = null;
-  const seenMessageIds = new Set<string>();
   const seenRows = new Set<Record<string, unknown>>();
   const usagePoints: SessionUsagePoint[] = [];
 
@@ -650,19 +676,11 @@ function deriveGeminiMetrics(events: NormalizedEvent[], config: AppConfig): Sess
     if (seenRows.has(raw)) continue;
     seenRows.add(raw);
 
-    const rawType = asString(raw.type).toLowerCase();
-    if (rawType !== "gemini" && rawType !== "assistant" && rawType !== "model") continue;
-
-    const messageId = asString(raw.id);
-    if (messageId && seenMessageIds.has(messageId)) continue;
-    if (messageId) seenMessageIds.add(messageId);
-
-    const tokens = asRecord(raw.tokens);
-    if (Object.keys(tokens).length === 0) continue;
-    const usageTotals = tokenTotalsFromGeminiTokensRecord(tokens);
+    const usage = usageOf(raw);
+    if (!usage) continue;
+    const { model, totals: usageTotals } = usage;
     addTokenTotals(totals, usageTotals);
 
-    const model = asString(raw.model || raw.modelVersion) || "<unknown>";
     const existing = modelBreakdown.get(model) ?? emptyTokenTotals();
     addTokenTotals(existing, usageTotals);
     modelBreakdown.set(model, existing);
@@ -685,7 +703,7 @@ function deriveGeminiMetrics(events: NormalizedEvent[], config: AppConfig): Sess
       },
       config.cost,
     );
-    const usagePoint = usagePointFromTotals(event, "gemini", model, usageTotals, cost);
+    const usagePoint = usagePointFromTotals(event, agent, model, usageTotals, cost);
     if (usagePoint) usagePoints.push(usagePoint);
   }
 
@@ -704,6 +722,43 @@ function deriveGeminiMetrics(events: NormalizedEvent[], config: AppConfig): Sess
     costEstimateUsd: estimateCost(modelBreakdown, config.cost),
     usagePoints,
   };
+}
+
+function deriveGeminiMetrics(events: NormalizedEvent[], config: AppConfig): SessionMetrics {
+  const seenMessageIds = new Set<string>();
+  return deriveReportedUsageMetrics(events, config, "gemini", (raw) => {
+    const rawType = asString(raw.type).toLowerCase();
+    if (rawType !== "gemini" && rawType !== "assistant" && rawType !== "model") return null;
+
+    const messageId = asString(raw.id);
+    if (messageId && seenMessageIds.has(messageId)) return null;
+    if (messageId) seenMessageIds.add(messageId);
+
+    const tokens = asRecord(raw.tokens);
+    if (Object.keys(tokens).length === 0) return null;
+    return {
+      model: asString(raw.model || raw.modelVersion) || "<unknown>",
+      totals: tokenTotalsFromGeminiTokensRecord(tokens),
+    };
+  });
+}
+
+const ANTIGRAVITY_TOKEN_FIELDS = ["input_tokens", "cache_read_tokens", "output_tokens"];
+
+/** Antigravity CLI (1.5+) puts the model and token counts on each model response row. */
+function deriveAntigravityMetrics(events: NormalizedEvent[], config: AppConfig): SessionMetrics {
+  return deriveReportedUsageMetrics(events, config, "antigravity", (raw) => {
+    if (!ANTIGRAVITY_TOKEN_FIELDS.some((field) => typeof raw[field] === "number")) return null;
+    return {
+      model: asString(raw.model) || "<unknown>",
+      totals: finalizeTokenTotals({
+        ...emptyTokenTotals(),
+        inputTokens: toNumber(raw.input_tokens),
+        cachedReadTokens: toNumber(raw.cache_read_tokens),
+        outputTokens: toNumber(raw.output_tokens),
+      }),
+    };
+  });
 }
 
 function derivePiMetrics(events: NormalizedEvent[], config: AppConfig): SessionMetrics {
@@ -806,6 +861,104 @@ function derivePiMetrics(events: NormalizedEvent[], config: AppConfig): SessionM
   };
 }
 
+function deriveSakanaMetrics(events: NormalizedEvent[], config: AppConfig): SessionMetrics {
+  const resolveWindow = contextWindowResolver(config);
+  const totals = emptyTokenTotals();
+  const modelBreakdown = new Map<string, TokenTotals>();
+  let maxContextPct: number | null = null;
+  let costTotal = 0;
+  let costKnown = config.cost.enabled;
+  let hasUsageRow = false;
+  const seenRows = new Set<Record<string, unknown>>();
+  const usagePoints: SessionUsagePoint[] = [];
+
+  let prevCumulative: { input: number; output: number; cached: number } | null = null;
+
+  for (const event of events) {
+    const raw = asRecord(event.raw);
+    if (seenRows.has(raw)) continue;
+    seenRows.add(raw);
+
+    if (asString(raw.type).toLowerCase() !== "token_usage") continue;
+    hasUsageRow = true;
+
+    const totalInput = Math.max(0, toNumber(raw.total_input_tokens));
+    const totalOutput = Math.max(0, toNumber(raw.total_output_tokens));
+    const totalCached = Math.max(0, toNumber(raw.total_cached_input_tokens));
+    const contextTokens = Math.max(0, toNumber(raw.context_tokens));
+    const contextWindowFromRow = Math.max(0, toNumber(raw.context_window));
+
+    // Sakana's TokenCounter resets to 0 on session resume, so drops start a new cumulative run.
+    const resetDetected =
+      prevCumulative !== null &&
+      (totalInput < prevCumulative.input || totalOutput < prevCumulative.output || totalCached < prevCumulative.cached);
+
+    const deltaInput = prevCumulative === null || resetDetected ? totalInput : Math.max(0, totalInput - prevCumulative.input);
+    const deltaOutput = prevCumulative === null || resetDetected ? totalOutput : Math.max(0, totalOutput - prevCumulative.output);
+    const deltaCachedRaw =
+      prevCumulative === null || resetDetected ? totalCached : Math.max(0, totalCached - prevCumulative.cached);
+    const deltaCached = Math.min(deltaCachedRaw, deltaInput);
+    const billableInput = Math.max(0, deltaInput - deltaCached);
+    prevCumulative = { input: totalInput, output: totalOutput, cached: totalCached };
+
+    const usageTotals = finalizeTokenTotals({
+      ...emptyTokenTotals(),
+      inputTokens: billableInput,
+      cachedReadTokens: deltaCached,
+      outputTokens: deltaOutput,
+      totalTokens: deltaInput + deltaOutput,
+    });
+    addTokenTotals(totals, usageTotals);
+
+    const model = asString(raw.model || raw._sakanaModel) || "<unknown>";
+    const existing = modelBreakdown.get(model) ?? emptyTokenTotals();
+    addTokenTotals(existing, usageTotals);
+    modelBreakdown.set(model, existing);
+
+    const window = contextWindowFromRow > 0 ? contextWindowFromRow : resolveWindow(model);
+    if (window > 0 && contextTokens > 0) {
+      const pct = (contextTokens / window) * 100;
+      maxContextPct = maxContextPct === null ? pct : Math.max(maxContextPct, pct);
+    }
+
+    const cost = estimateUsageCost(
+      {
+        model,
+        promptTokens: contextTokens > 0 ? contextTokens : deltaInput,
+        inputTokens: billableInput,
+        cachedReadTokens: deltaCached,
+        cachedCreateTokens: 0,
+        outputTokens: deltaOutput,
+        reasoningOutputTokens: 0,
+      },
+      config.cost,
+    );
+    if (cost === null) {
+      costKnown = false;
+    } else {
+      costTotal += cost;
+    }
+    const usagePoint = usagePointFromTotals(event, "sakana", model, usageTotals, cost);
+    if (usagePoint) usagePoints.push(usagePoint);
+  }
+
+  for (const [model, modelTotals] of modelBreakdown) {
+    modelBreakdown.set(model, finalizeTokenTotals(modelTotals));
+  }
+
+  return {
+    tokenTotals: finalizeTokenTotals(totals),
+    modelTokenSharesTop: buildTopModelShares(
+      new Map([...modelBreakdown.entries()].map(([model, modelTotals]) => [model, modelTotals.totalTokens] as const)),
+      config.traceInspector.topModelCount,
+    ),
+    modelTokenSharesEstimated: false,
+    contextWindowPct: maxContextPct,
+    costEstimateUsd: hasUsageRow ? finalizeCostTotal(costKnown, costTotal) : null,
+    usagePoints,
+  };
+}
+
 export function attachEventTokenUsage(events: NormalizedEvent[], usagePoints: SessionUsagePoint[]): NormalizedEvent[] {
   const usageById = new Map(usagePoints.filter(point => point.eventId && point.agent !== "cursor").map(point => [point.eventId!, point]));
   return events.map(event => {
@@ -823,7 +976,9 @@ export function deriveSessionMetrics(events: NormalizedEvent[], agent: AgentKind
   if (agent === "cursor") return deriveCursorMetrics(events, config);
   if (agent === "opencode") return deriveOpenCodeMetrics(events, config);
   if (agent === "gemini") return deriveGeminiMetrics(events, config);
+  if (agent === "antigravity") return deriveAntigravityMetrics(events, config);
   if (agent === "pi") return derivePiMetrics(events, config);
+  if (agent === "sakana") return deriveSakanaMetrics(events, config);
   return {
     tokenTotals: emptyTokenTotals(),
     modelTokenSharesTop: [],

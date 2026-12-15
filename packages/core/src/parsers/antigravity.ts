@@ -78,6 +78,13 @@ function rowContentText(row: Record<string, unknown>): string {
   return fullText(row.content) || fullText(row.message) || fullText(row.text) || fullText(row.result) || fullText(row.output);
 }
 
+const USER_REQUEST_PATTERN = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/;
+
+/** What the user typed: Antigravity wraps it in <USER_REQUEST> and appends metadata blocks of its own. */
+function userRequestText(content: string): string {
+  return USER_REQUEST_PATTERN.exec(content)?.[1] || content;
+}
+
 function conversationHistoryRaw(row: Record<string, unknown>): Record<string, unknown> {
   const { content, message, text, result, output, ...rest } = row;
   return rest;
@@ -138,7 +145,8 @@ export class AntigravityParser implements TraceParser {
       const rowTimestampMs = timestampMs(row.value);
       const rowId = asString(row.value.id || row.value.step_id || row.value.step_index);
       const role = roleForType(type, source);
-      const contentText = rowContentText(row.value);
+      const rowText = rowContentText(row.value);
+      const contentText = type === "USER_INPUT" ? userRequestText(rowText) : rowText;
       const rowOffset = row.offset;
 
       if (type === "CONVERSATION_HISTORY") {

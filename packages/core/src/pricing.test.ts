@@ -13,6 +13,12 @@ describe("pricing", () => {
     expect(normalizePricingModelId("gpt-5.3-codex")).toBe("gpt-5.3-codex");
   });
 
+  it("prices an Antigravity model id with a reasoning effort suffix as the model itself", () => {
+    expect(normalizePricingModelId("gemini-4-hydrogen-high")).toBe("gemini-4-hydrogen");
+    expect(normalizePricingModelId("gemini-3.5-flash-medium")).toBe("gemini-3.5-flash");
+    expect(normalizePricingModelId("gemini-3.5-flash-lite")).toBe("gemini-3.5-flash-lite");
+  });
+
   it("uses Anthropic split cache write pricing and long-context premiums", () => {
     const config = mergeConfig({
       cost: {
@@ -238,5 +244,13 @@ describe("pricing", () => {
 
     expect(modelsPrefixedCost).toBe(0.844);
     expect(googlePrefixedCost).toBe(1.448);
+  });
+
+  it("prices a usage row without tokens at zero, whatever its model", () => {
+    const empty = { promptTokens: 0, inputTokens: 0, cachedReadTokens: 0, cachedCreateTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 };
+    const config = mergeConfig({});
+
+    expect(estimateUsageCost({ ...empty, model: "<synthetic>" }, config.cost)).toBe(0);
+    expect(estimateUsageCost({ ...empty, model: "<synthetic>", outputTokens: 5 }, config.cost)).toBeNull();
   });
 });

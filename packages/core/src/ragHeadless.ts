@@ -36,9 +36,16 @@ const ENV_ALLOWLIST = new Set([
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",
   "OPENROUTER_API_KEY",
+  "ANTIGRAVITY_HOME",
+  "AGY_HOME",
+  "ANTIGRAVITY_CLI_BIN",
+  "AGY_CLI_BIN",
   "HEADLESS_AUTH_TOKEN",
   "HEADLESS_API_KEY",
 ]);
+
+const ANTIGRAVITY_ARGV_SAFE_BYTES = 200_000;
+const ANTIGRAVITY_ERROR_STATUSES = new Set(["ERROR", "FAILED", "CANCELLED", "CANCELED"]);
 
 function allowedEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -73,6 +80,8 @@ function collectHeadlessSessionIds(value: unknown, sessionIds: Set<string>): voi
   addSessionId(record.session_id, sessionIds);
   addSessionId(record.sessionId, sessionIds);
   addSessionId(record.sessionID, sessionIds);
+  addSessionId(record.conversation_id, sessionIds);
+  addSessionId(record.conversationId, sessionIds);
   if (record.type === "thread.started") addSessionId(record.thread_id, sessionIds);
   collectHeadlessSessionIds(record["thread.started"], sessionIds);
   const thread = asRecord(record.thread);
@@ -111,34 +120,85 @@ function attachHeadlessSessionIds(error: unknown, sessionIds: string[]): Error {
   return next;
 }
 
+function extractAntigravityResult(record: Record<string, unknown>): string | null {
+  if (typeof record.event === "string" && record.event.trim().toLowerCase() === "result") {
+    const result = asRecord(record.result);
+    if (!result) return null;
+    const status = typeof result.status === "string" ? result.status.trim().toUpperCase() : "";
+    if (ANTIGRAVITY_ERROR_STATUSES.has(status)) {
+      const resultErrorObj = asRecord(result.error);
+      const detail =
+        (typeof result.error === "string" && result.error.trim()) ||
+        (typeof resultErrorObj?.message === "string" && resultErrorObj.message.trim()) ||
+        (typeof result.message === "string" && result.message.trim()) ||
+        status.toLowerCase();
+      throw new Error(`headless antigravity error: ${detail}`);
+    }
+    if (typeof result.response === "string" && result.response.trim()) return result.response;
+  }
+  const rowType = typeof record.type === "string" ? record.type.trim().toLowerCase() : "";
+  if (rowType === "planner_response" || rowType === "assistant_response") {
+    const status = typeof record.status === "string" ? record.status.trim().toLowerCase() : "";
+    if ((!status || status === "done" || status === "completed") && typeof record.content === "string" && record.content.trim()) {
+      return record.content;
+    }
+  }
+  return null;
+}
+
+function extractGeminiDeltaStdout(lines: string[]): string | null {
+  let combined = "";
+  let sawDelta = false;
+  for (const line of lines) {
+    try {
+      const parsed = JSON.parse(line) as unknown;
+      const record = asRecord(parsed);
+      if (!record) continue;
+      if (record.type === "message" && record.role === "assistant" && typeof record.content === "string") {
+        combined += record.content;
+        sawDelta = true;
+      }
+    } catch {
+      // Ignore non-JSON lines.
+    }
+  }
+  return sawDelta && combined.trim() ? combined : null;
+}
+
 function extractJsonStdout(stdout: string): string {
   const trimmed = stdout.trim();
   if (!trimmed) throw new Error("headless produced no output");
   const lines = trimmed.split(/\r?\n/).filter(Boolean);
   for (let index = lines.length - 1; index >= 0; index -= 1) {
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(lines[index] ?? "") as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const record = parsed as Record<string, unknown>;
-        if (record.type === "result" && typeof record.result === "string") return record.result;
-        const item = asRecord(record.item);
-        if (record.type === "item.completed" && item?.type === "agent_message" && typeof item.text === "string") return item.text;
-        const message = record.message;
-        if (message && typeof message === "object" && !Array.isArray(message)) {
-          const content = (message as Record<string, unknown>).content;
-          if (Array.isArray(content)) {
-            const text = content
-              .map((part) => (part && typeof part === "object" && (part as Record<string, unknown>).type === "text" ? (part as Record<string, unknown>).text : ""))
-              .filter((part): part is string => typeof part === "string" && part.length > 0)
-              .join("\n");
-            if (text) return text;
-          }
-        }
-      }
+      parsed = JSON.parse(lines[index] ?? "") as unknown;
     } catch {
       // Keep compatibility with older Headless outputs below.
+      continue;
+    }
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>;
+      if (record.type === "result" && typeof record.result === "string") return record.result;
+      const item = asRecord(record.item);
+      if (record.type === "item.completed" && item?.type === "agent_message" && typeof item.text === "string") return item.text;
+      const antigravityResult = extractAntigravityResult(record);
+      if (antigravityResult !== null) return antigravityResult;
+      const message = record.message;
+      if (message && typeof message === "object" && !Array.isArray(message)) {
+        const content = (message as Record<string, unknown>).content;
+        if (Array.isArray(content)) {
+          const text = content
+            .map((part) => (part && typeof part === "object" && (part as Record<string, unknown>).type === "text" ? (part as Record<string, unknown>).text : ""))
+            .filter((part): part is string => typeof part === "string" && part.length > 0)
+            .join("\n");
+          if (text) return text;
+        }
+      }
     }
   }
+  const geminiDelta = extractGeminiDeltaStdout(lines);
+  if (geminiDelta !== null) return geminiDelta;
   try {
     const parsed = JSON.parse(trimmed) as unknown;
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -165,7 +225,19 @@ async function runHeadlessJson<TContent>(
 }> {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "agentlens-rag-"));
   const promptPath = path.join(tmpDir, "prompt.md");
-  await writeFile(promptPath, prompt, "utf8");
+  const usesFileIndirection =
+    config.rag.summaryAgent.trim().toLowerCase() === "antigravity" &&
+    Buffer.byteLength(prompt, "utf8") > ANTIGRAVITY_ARGV_SAFE_BYTES;
+  if (usesFileIndirection) {
+    await writeFile(path.join(tmpDir, "input.md"), prompt, "utf8");
+    await writeFile(
+      promptPath,
+      "Read and follow all instructions in ./input.md in the current working directory. Return only the requested JSON output.\n",
+      "utf8",
+    );
+  } else {
+    await writeFile(promptPath, prompt, "utf8");
+  }
   const timeoutSeconds = Math.max(1, Math.ceil(config.rag.summaryTimeoutMs / 1000));
   const args = [
     config.rag.summaryAgent,
@@ -229,8 +301,8 @@ async function runHeadlessJson<TContent>(
       });
     });
     const sessionIds = extractHeadlessSessionIds(stdout);
-    const raw = extractJsonStdout(stdout);
     try {
+      const raw = extractJsonStdout(stdout);
       return {
         content: parseContent(raw),
         model: config.rag.summaryModel || config.rag.summaryAgent,

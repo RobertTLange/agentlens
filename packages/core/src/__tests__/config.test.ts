@@ -75,7 +75,8 @@ describe("config", () => {
       logType: "antigravity",
     });
     expect(config.sessionLogDirectories).toContainEqual({ directory: "~/.pi", logType: "pi" });
-    expect(config.analysis.skillRoots).toEqual(["~/.codex/skills", "~/.claude/skills"]);
+    expect(config.sessionLogDirectories).toContainEqual({ directory: "~/.sakana", logType: "sakana" });
+    expect(config.analysis.skillRoots).toEqual(["~/.codex/skills", "~/.claude/skills", "~/.sakana/skills"]);
     expect(config.analysis.topSessionLimit).toBe(20);
     const defaultEnabledSources = [
       "codex_home",
@@ -86,6 +87,7 @@ describe("config", () => {
       "gemini_tmp",
       "antigravity_brain",
       "pi_agent_sessions",
+      "sakana_sessions",
     ] as const;
     for (const sourceName of defaultEnabledSources) {
       expect(config.sources[sourceName]?.enabled).toBe(true);
@@ -123,7 +125,17 @@ describe("config", () => {
     ]);
   });
 
-  it("auto-injects gemini, antigravity, and pi directories for legacy typed sessionLogDirectories", () => {
+  it("infers sakana log type from legacy sessionJsonlDirectories paths", () => {
+    const config = mergeConfig({
+      sessionJsonlDirectories: ["~/.sakana/sessions", "~/logs/other"],
+    });
+    expect(config.sessionLogDirectories).toEqual([
+      { directory: "~/.sakana/sessions", logType: "sakana" },
+      { directory: "~/logs/other", logType: "unknown" },
+    ]);
+  });
+
+  it("auto-injects gemini, antigravity, pi, and sakana directories for legacy typed sessionLogDirectories", () => {
     const config = mergeConfig({
       sessionLogDirectories: [
         { directory: "~/.codex", logType: "codex" },
@@ -138,7 +150,24 @@ describe("config", () => {
       { directory: "~/.gemini", logType: "gemini" },
       { directory: "~/.gemini/antigravity-cli", logType: "antigravity" },
       { directory: "~/.pi", logType: "pi" },
+      { directory: "~/.sakana", logType: "sakana" },
     ]);
+  });
+
+  it("migrates legacy default analysis.skillRoots to include ~/.sakana/skills while preserving custom roots", () => {
+    const migrated = mergeConfig({
+      analysis: {
+        skillRoots: ["~/.codex/skills", "~/.claude/skills"],
+      },
+    });
+    expect(migrated.analysis.skillRoots).toEqual(["~/.codex/skills", "~/.claude/skills", "~/.sakana/skills"]);
+
+    const custom = mergeConfig({
+      analysis: {
+        skillRoots: ["~/custom/skills"],
+      },
+    });
+    expect(custom.analysis.skillRoots).toEqual(["~/custom/skills"]);
   });
 
   it("keeps unspecified default sources disabled when explicit sources config is provided", () => {
@@ -163,6 +192,7 @@ describe("config", () => {
     expect(config.sources.gemini_tmp?.enabled).toBe(false);
     expect(config.sources.antigravity_brain?.enabled).toBe(false);
     expect(config.sources.pi_agent_sessions?.enabled).toBe(false);
+    expect(config.sources.sakana_sessions?.enabled).toBe(false);
   });
 
   it("loads new nested sections from TOML", async () => {

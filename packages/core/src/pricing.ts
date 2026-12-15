@@ -94,8 +94,16 @@ function estimateCachedCreateCost(usage: CostUsage, rate: ActiveRate): number {
   return total;
 }
 
+function usageTokenCount(usage: CostUsage): number {
+  return [usage.inputTokens, usage.cachedReadTokens, usage.cachedCreateTokens, usage.outputTokens, usage.reasoningOutputTokens]
+    .reduce((sum, tokens) => sum + Math.max(0, tokens), 0);
+}
+
 export function estimateUsageCost(usage: CostUsage, costConfig: CostConfig): number | null {
   if (!costConfig.enabled) return null;
+
+  // Claude Code's "<synthetic>" rows (local messages, no API call) carry no tokens: they cost nothing.
+  if (usageTokenCount(usage) === 0) return 0;
 
   const rate = findCostRate(usage.model, costConfig);
   if (!rate) {
@@ -130,6 +138,10 @@ export function normalizePricingModelId(model: string): string {
 
   const claudeMatch = normalized.match(/^claude-(haiku|sonnet|opus)-4-(5|6)(?:-\d{8})?$/);
   if (claudeMatch) return `claude-${claudeMatch[1]}-4.${claudeMatch[2]}`;
+
+  // Antigravity appends the reasoning effort to the model id (gemini-4-hydrogen-high).
+  const geminiEffortMatch = normalized.match(/^(gemini-.+)-(?:minimal|low|medium|high)$/);
+  if (geminiEffortMatch?.[1]) return geminiEffortMatch[1];
 
   const gpt54Match = normalized.match(/^gpt-5\.4(?:-\d{4}-\d{2}-\d{2})?$/);
   if (gpt54Match) return "gpt-5.4";

@@ -4,7 +4,37 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [TBD]
+## [0.6.0] - 2026-12-15
+### Added
+- Sakana Code (`sakana`) support across discovery, parsing, incremental live watching, metrics/pricing, analysis, CLI, and web UI. Sessions are discovered from `$SAKANA_HOME/sessions.db` (default `~/.sakana/sessions.db`) across workspace `<project>/.sakana/sessions/<id>.jsonl` transcripts, with Fugu Max fallback pricing and 1M context windows, resume-safe token usage deltas, and `read_skill` (`~/.sakana/skills`) / sub-agent analysis detection. (#42)
+- Antigravity sessions now show tokens, model share, context use and cost, read from the model and token counts that Antigravity CLI 1.5 writes on each response row. A model id with a reasoning effort suffix (`gemini-4-hydrogen-high`) is priced as the model itself.
+- Added Antigravity and Gemini `stream-json` support in the RAG summarizer.
+
+### Changed
+- Refreshed bundled pricing from models.dev (2026-12-04): adds Gemini 4 Neon ($3 / $15 per 1M input / output tokens), and Gemini 4 Argon and Carbon move from $2 / $10 to $4 / $20.
+- Antigravity user rows show what the user typed, without the `<USER_REQUEST>` wrapper and the metadata blocks Antigravity appends.
+- On macOS the server watches each trace root with one recursive watch instead of one watch per directory and file. It no longer holds a file handle per watched file (about 10,000 on a large trace history).
+
+### Fixed
+- A session started while the server runs is indexed right away on macOS. With one watch per directory, any new directory made the watcher lose the events of the following moments, so a session whose own directories appeared then (Antigravity conversations in particular) stayed unknown until the 30-minute full rescan.
+- A live Antigravity transcript is no longer taken for a Gemini session: a session log directory inside another one (`~/.gemini/antigravity-cli` in `~/.gemini`) owns its files. Antigravity's `history.jsonl` no longer shows up as an empty Gemini trace.
+- A `/trace-file/<path>` link opens that file. It used to open the newest session instead whenever the live stream answered before the trace list, which is the usual order on a large or still warming index.
+
+## [0.5.0] - 2026-11-20
+### Added
+- Added an `after` cursor to `GET /api/trace/:id` (and `getTracePage`) that returns only events from a position on, echoed as `afterCursor`, so live clients can tail a session with small incremental requests.
+- Codex session costs now follow the thread's service tier from `thread_settings_applied`: fast (formerly priority) at 2x the Standard rate, ultrafast at 3x through 2027-02-28 and 6x from 2027-03-01 (Pacific), per OpenAI's API pricing. (#41)
+
+### Changed
+- CLI commands (`summary`, `session`, `sessions`, `analysis`) now price sessions from the models.dev pricing cache that `agentlens --browser` maintains, when it is newer than the bundled table, so CLI and browser costs agree. No network call is made.
+- Refreshed bundled pricing from models.dev (2026-11-17): adds Claude Opus/Sonnet/Haiku 5.x, Fable 5.x, Opus 4.7, gpt-5.5 and gpt-6.x (astra, luna, sol, 6.1-sol, 6.1-terra); a second refresh adds gpt-6.2-astra and gpt-6.2-sol (#41).
+- Every Claude model now prices 1h cache writes at 2x base input. Haiku 5.5 prompts over 100K tokens use its higher tier. Opus/Sonnet 4.6 no longer carry a 200K-token long-context premium, because their 1M context is billed at standard rates.
+
+### Fixed
+- Resolved a session id to the session's own log instead of a Claude subagent log that carries the parent's session id.
+- Hydrated startup files still pending background hydration when a session is requested by id, instead of answering 404 until the background fill reaches it.
+- Kept the last known rates of models that models.dev has retired (for example `gpt-5.2-codex`, `gpt-5.1-codex-max`, Claude 3.x/4.0/4.1), so older sessions keep their costs after a pricing refresh.
+- Priced zero-token usage rows (Claude Code `<synthetic>` messages) at zero, so one such row no longer blanks a whole session's cost.
 
 ## [0.4.0] - 2026-06-18
 ### Added

@@ -384,4 +384,91 @@ describe("terminal trace activity status", () => {
     expect(summary.activityStatus).toBe("idle");
     expect(summary.activityReason).toBe("terminal_done");
   });
+
+  it("marks Sakana Code completed turns idle despite trailing token_usage", async () => {
+    const now = Date.now();
+    const summary = await loadSummaryForAgentLog({
+      agent: "sakana",
+      relativePath: "repo/.sakana/sessions/1797326612537-ca301fd0.jsonl",
+      fileContents: [
+        JSON.stringify({ type: "message", ts: now - 2000, role: "user", content: "Reply pong" }),
+        JSON.stringify({ type: "message", ts: now - 1000, role: "assistant", content: "pong" }),
+        JSON.stringify({
+          type: "token_usage",
+          ts: now - 900,
+          context_tokens: 1000,
+          context_window: 1_000_000,
+          total_input_tokens: 1000,
+          total_output_tokens: 10,
+          total_cached_input_tokens: 0,
+        }),
+      ].join("\n"),
+    });
+
+    expect(summary.activityStatus).toBe("idle");
+    expect(summary.activityReason).toBe("terminal_done");
+  });
+
+  it("keeps Sakana Code waiting_input when final reply asks a question before token_usage", async () => {
+    const now = Date.now();
+    const summary = await loadSummaryForAgentLog({
+      agent: "sakana",
+      relativePath: "repo/.sakana/sessions/1797326612538-ca301fd1.jsonl",
+      fileContents: [
+        JSON.stringify({ type: "message", ts: now - 2000, role: "user", content: "Check deploy" }),
+        JSON.stringify({ type: "message", ts: now - 1000, role: "assistant", content: "Should I run the deploy now?" }),
+        JSON.stringify({
+          type: "token_usage",
+          ts: now - 900,
+          context_tokens: 1000,
+          context_window: 1_000_000,
+          total_input_tokens: 1000,
+          total_output_tokens: 10,
+          total_cached_input_tokens: 0,
+        }),
+      ].join("\n"),
+    });
+
+    expect(summary.activityStatus).toBe("waiting_input");
+    expect(summary.activityReason).toBe("explicit_wait_marker_fresh");
+  });
+
+  it("keeps Sakana Code running while a tool call has no matching result", async () => {
+    const now = Date.now();
+    const summary = await loadSummaryForAgentLog({
+      agent: "sakana",
+      relativePath: "repo/.sakana/sessions/1797326612539-ca301fd2.jsonl",
+      fileContents: [
+        JSON.stringify({ type: "message", ts: now - 2000, role: "user", content: "Run tests" }),
+        JSON.stringify({
+          type: "message",
+          ts: now - 1000,
+          role: "assistant",
+          content: "Running tests.",
+          tool_calls: [{ id: "call_1", type: "function", function: { name: "bash", arguments: '{"cmd":"npm test"}' } }],
+        }),
+      ].join("\n"),
+    });
+
+    expect(summary.activityStatus).toBe("running");
+    expect(summary.activityReason).toBe("pending_tool_use_fresh");
+  });
+
+  it("marks Sakana Code turn_failed sessions idle even without message text and with trailing passive events", async () => {
+    const now = Date.now();
+    const summary = await loadSummaryForAgentLog({
+      agent: "sakana",
+      relativePath: "repo/.sakana/sessions/1797326612540-ca301fd3.jsonl",
+      fileContents: [
+        JSON.stringify({ type: "message", ts: now - 2000, role: "user", content: "Do work" }),
+        JSON.stringify({ type: "turn_failed", ts: now - 1000, error_code: "llm.http.429" }),
+        JSON.stringify({ type: "middleware", ts: now - 900, point: "turn.end", applied: [], rejected: [] }),
+        JSON.stringify({ type: "queue", ts: now - 800, pending: [] }),
+        JSON.stringify({ type: "accepted", ts: now - 700, client_message_id: "c-1" }),
+      ].join("\n"),
+    });
+
+    expect(summary.activityStatus).toBe("idle");
+    expect(summary.activityReason).toBe("terminal_done");
+  });
 });

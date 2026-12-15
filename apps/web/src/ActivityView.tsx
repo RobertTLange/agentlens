@@ -64,7 +64,7 @@ export function sessionColor(traceId: string): string {
   usedSessionColors.add(color);
   return color;
 }
-const AGENT_TOOLTIP_ORDER: AgentKind[] = ["codex", "claude", "cursor", "opencode", "gemini", "antigravity", "pi", "unknown"];
+const AGENT_TOOLTIP_ORDER: AgentKind[] = ["codex", "claude", "cursor", "opencode", "gemini", "antigravity", "pi", "sakana", "unknown"];
 const HEATMAP_METRIC_OPTIONS: Array<{ value: ActivityHeatmapMetric; label: string }> = [
   { value: "sessions", label: "Sessions" },
   { value: "output_tokens", label: "Output Tokens" },

@@ -1714,4 +1714,128 @@ console.log(JSON.stringify({ type: "result", result: "{ bad json" }));
       expect(record.internalSummarySessionIds).toEqual(["failed-summary-session"]);
     }
   });
+
+  it("parses Antigravity stream-json output, captures conversation_id, and forwards Antigravity env", async () => {
+    const dir = await tempDir();
+    const executable = path.join(dir, "agy-headless.js");
+    const capturePath = path.join(dir, "capture.json");
+    const previousAgyHome = process.env.ANTIGRAVITY_HOME;
+    process.env.ANTIGRAVITY_HOME = "/tmp/custom-agy-home";
+    await writeFile(
+      executable,
+      `#!/usr/bin/env node
+const fs = require("fs");
+const path = require("path");
+const promptIdx = process.argv.indexOf("--prompt-file");
+const promptFile = promptIdx >= 0 ? process.argv[promptIdx + 1] : "";
+const workDirIdx = process.argv.indexOf("--work-dir");
+const workDir = workDirIdx >= 0 ? process.argv[workDirIdx + 1] : "";
+fs.writeFileSync(${JSON.stringify(capturePath)}, JSON.stringify({
+  args: process.argv.slice(2),
+  agyHome: process.env.ANTIGRAVITY_HOME || "",
+  promptContent: promptFile ? fs.readFileSync(promptFile, "utf8") : "",
+  hasInputFile: workDir ? fs.existsSync(path.join(workDir, "input.md")) : false,
+  inputBytes: workDir && fs.existsSync(path.join(workDir, "input.md")) ? fs.statSync(path.join(workDir, "input.md")).size : 0
+}));
+const out = ${JSON.stringify(JSON.stringify(content()))};
+console.log(JSON.stringify({ event: "init", conversation_id: "agy-conv-123", init: { model: "gemini-4-neon" } }));
+console.log(JSON.stringify({ event: "step_update", step_update: { conversation_id: "agy-conv-123", step_index: 1, state: "DONE", step_type: "agent_response", text_delta: out } }));
+console.log(JSON.stringify({ event: "result", result: { conversation_id: "agy-conv-123", status: "SUCCESS", response: out } }));
+`,
+      "utf8",
+    );
+    try {
+      await chmod(executable, 0o755);
+      const config = testConfig(path.join(dir, "rag.db"), {
+        headlessExecutable: executable,
+        summaryAgent: "antigravity",
+        summaryModel: "gemini-4-neon",
+        summaryReasoningEffort: "medium",
+      });
+
+      const smallResult = await runHeadlessSummary(config, "small redacted prompt");
+      const smallCapture = JSON.parse(await import("node:fs/promises").then(({ readFile }) => readFile(capturePath, "utf8"))) as {
+        args: string[];
+        agyHome: string;
+        promptContent: string;
+        hasInputFile: boolean;
+        inputBytes: number;
+      };
+      expect(smallCapture.args[0]).toBe("antigravity");
+      expect(smallCapture.agyHome).toBe("/tmp/custom-agy-home");
+      expect(smallCapture.hasInputFile).toBe(false);
+      expect(smallCapture.promptContent).toBe("small redacted prompt");
+      expect(smallResult.content.title).toBe("Fixed failing tests");
+      expect(smallResult.internalSummarySessionIds).toEqual(["agy-conv-123"]);
+
+      const largePrompt = "x".repeat(250_000);
+      const largeResult = await runHeadlessSummary(config, largePrompt);
+      const largeCapture = JSON.parse(await import("node:fs/promises").then(({ readFile }) => readFile(capturePath, "utf8"))) as {
+        promptContent: string;
+        hasInputFile: boolean;
+        inputBytes: number;
+      };
+      expect(largeCapture.hasInputFile).toBe(true);
+      expect(largeCapture.inputBytes).toBe(250_000);
+      expect(largeCapture.promptContent).toContain("./input.md");
+      expect(largeResult.internalSummarySessionIds).toEqual(["agy-conv-123"]);
+    } finally {
+      if (previousAgyHome === undefined) delete process.env.ANTIGRAVITY_HOME;
+      else process.env.ANTIGRAVITY_HOME = previousAgyHome;
+    }
+  });
+
+  it("surfaces Antigravity stream-json result errors and preserves conversation_id", async () => {
+    const dir = await tempDir();
+    const executable = path.join(dir, "agy-err-headless.js");
+    await writeFile(
+      executable,
+      `#!/usr/bin/env node
+console.log(JSON.stringify({ event: "init", conversation_id: "agy-err-456", init: { model: "gemini-4-neon" } }));
+console.log(JSON.stringify({ event: "result", result: { conversation_id: "agy-err-456", status: "ERROR", error: "quota exceeded" } }));
+`,
+      "utf8",
+    );
+    await chmod(executable, 0o755);
+    const config = testConfig(path.join(dir, "rag.db"), {
+      headlessExecutable: executable,
+      summaryAgent: "antigravity",
+    });
+
+    try {
+      await runHeadlessSummary(config, "redacted prompt");
+      throw new Error("expected runHeadlessSummary to fail");
+    } catch (error) {
+      const record = error as Record<string, unknown>;
+      expect(String(error)).toContain("quota exceeded");
+      expect(record.internalSummarySessionId).toBe("agy-err-456");
+      expect(record.internalSummarySessionIds).toEqual(["agy-err-456"]);
+    }
+  });
+
+  it("parses Gemini stream-json assistant delta messages", async () => {
+    const dir = await tempDir();
+    const executable = path.join(dir, "gemini-headless.js");
+    const serialized = JSON.stringify(content());
+    const midpoint = Math.floor(serialized.length / 2);
+    await writeFile(
+      executable,
+      `#!/usr/bin/env node
+console.log(JSON.stringify({ type: "init", session_id: "gem-sess-1" }));
+console.log(JSON.stringify({ type: "message", role: "assistant", content: ${JSON.stringify(serialized.slice(0, midpoint))}, delta: true }));
+console.log(JSON.stringify({ type: "message", role: "assistant", content: ${JSON.stringify(serialized.slice(midpoint))}, delta: true }));
+console.log(JSON.stringify({ type: "result", status: "success" }));
+`,
+      "utf8",
+    );
+    await chmod(executable, 0o755);
+    const config = testConfig(path.join(dir, "rag.db"), {
+      headlessExecutable: executable,
+      summaryAgent: "gemini",
+    });
+
+    const result = await runHeadlessSummary(config, "redacted prompt");
+    expect(result.content.title).toBe("Fixed failing tests");
+    expect(result.internalSummarySessionIds).toEqual(["gem-sess-1"]);
+  });
 });

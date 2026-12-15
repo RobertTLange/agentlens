@@ -73,7 +73,7 @@ The tab should show:
 - Subagents table: role/name, spawn count, sessions, and counts by source agent.
 - Unused configured skills table: configured skills with zero explicit/inferred usage.
 - Top sessions table: sessions contributing the most skill/subagent events, with `Inspect` actions that switch to Inspector and select that trace.
-- Detector coverage note: show which source agents had reliable detectors (`codex`, `claude`) and which were scanned without v1-specific detection rules.
+- Detector coverage note: show which source agents had reliable detectors (`codex`, `claude`, `sakana`) and which were scanned without v1-specific detection rules.
 
 Keep this as a utilitarian analysis surface, not a marketing page. Use dense tables, compact summary cards, and predictable controls.
 
@@ -81,7 +81,7 @@ Keep this as a utilitarian analysis surface, not a marketing page. Use dense tab
 
 Initial filters:
 
-- Source agent: all, `codex`, `claude`, `cursor`, `gemini`, `antigravity`, `opencode`, `pi`, `unknown`
+- Source agent: all, `codex`, `claude`, `cursor`, `gemini`, `antigravity`, `opencode`, `pi`, `sakana`, `unknown`
 - Since window: all, `24h`, `7d`, `30d`, custom text matching CLI `toMsWindow`
 
 Default filter is all agents and all indexed traces.
@@ -89,7 +89,7 @@ Default filter is all agents and all indexed traces.
 ### Empty States
 
 - No traces: show `No sessions indexed`.
-- No supported traces: show `No Codex or Claude sessions available for v1 analysis`.
+- No supported traces: show `No Codex, Claude, or Sakana Code sessions available for analysis`.
 - No skills/subagents observed: still show configured skill inventory and unused configured skills.
 - Skill roots missing: show a non-fatal inventory warning and continue with observed usage.
 
@@ -188,7 +188,7 @@ Add an `[analysis]` config block.
 
 ```toml
 [analysis]
-skillRoots = ["~/.codex/skills", "~/.claude/skills"]
+skillRoots = ["~/.codex/skills", "~/.claude/skills", "~/.sakana/skills"]
 topSessionLimit = 20
 ```
 
@@ -296,6 +296,13 @@ Detect:
 - Claude sidechain files are currently excluded by the default `claude_projects` source profile, so do not rely on sidechain trace files in v1.
 
 Avoid double-counting the same event.
+
+#### Sakana Code Skills & Subagents
+
+Detect:
+
+- `tool_use` with `toolName === "read_skill"` for explicit skill usage.
+- `tool_use` with `toolName === "spawn_sub_agent"` or `"run_sub_agent"` for subagent spawns.
 
 #### Other Agents
 
