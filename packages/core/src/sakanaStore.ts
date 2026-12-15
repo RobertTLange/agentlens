@@ -213,6 +213,12 @@ function statStamp(filePath: string): string {
   }
 }
 
+export function getSakanaStoreStamp(sakanaHome: string): string {
+  const dbPath = resolveSakanaDbPath(sakanaHome);
+  if (!existsSync(dbPath)) return "missing";
+  return `${statStamp(dbPath)}|${statStamp(`${dbPath}-wal`)}`;
+}
+
 function toNumber(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }

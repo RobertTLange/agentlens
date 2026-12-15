@@ -38,6 +38,7 @@ import { redactEvents } from "./redaction.js";
 import {
   DEFAULT_MAX_WATCHED_SAKANA_DIRS,
   SAKANA_FAILURE_COOLDOWN_MS,
+  getSakanaStoreStamp,
   isSafeSakanaSessionDir,
   isSafeSakanaTranscriptFile,
   isSakanaDbPath,
@@ -867,6 +868,7 @@ export class TraceIndex extends EventEmitter {
   private watcherRestartPending = false;
   private sakanaSessionStateByPath = new Map<string, { updatedAtMs: number; model: string }>();
   private sakanaMissingAtUpdatedMsByPath = new Map<string, number>();
+  private sakanaDbStampByHome = new Map<string, string>();
   private sakanaDbRetryTimers = new Map<string, NodeJS.Timeout>();
   private pendingHydrationFiles: DiscoveredTraceFile[] = [];
   private pendingHydrationIds = new Set<string>();
@@ -980,6 +982,7 @@ export class TraceIndex extends EventEmitter {
     this.watcherRestartPending = false;
     this.sakanaSessionStateByPath.clear();
     this.sakanaMissingAtUpdatedMsByPath.clear();
+    this.sakanaDbStampByHome.clear();
     for (const timer of this.sakanaDbRetryTimers.values()) {
       clearTimeout(timer);
     }
@@ -1360,7 +1363,9 @@ export class TraceIndex extends EventEmitter {
   private seedSakanaSessionState(): void {
     this.sakanaSessionStateByPath.clear();
     this.sakanaMissingAtUpdatedMsByPath.clear();
+    this.sakanaDbStampByHome.clear();
     for (const sakanaHome of this.collectSakanaHomes()) {
+      this.sakanaDbStampByHome.set(sakanaHome, getSakanaStoreStamp(sakanaHome));
       for (const row of readSakanaSessions(sakanaHome)) {
         this.sakanaSessionStateByPath.set(row.transcriptPath, {
           updatedAtMs: row.updatedAtMs,
@@ -1377,11 +1382,45 @@ export class TraceIndex extends EventEmitter {
       return;
     }
 
+    if (this.syncSakanaDbHome(sakanaHome)) {
+      this.perf.dirtyPathQueue = this.dirtyPaths.size;
+      this.scheduleNextRefresh(DIRTY_REFRESH_DELAY_MS);
+    }
+  }
+
+  // On macOS, recursive fs.watch (FSEvents) does not emit events for in-place
+  // SQLite WAL writes while the writer keeps sessions.db-wal open. Checking the
+  // lightweight db+wal stat stamp each refresh catches live Sakana sessions.
+  private pollSakanaDbHomes(): void {
+    if (!this.started || this.startupStatus.phase === "bootstrapping") return;
+    for (const sakanaHome of this.collectSakanaHomes()) {
+      const nextStamp = getSakanaStoreStamp(sakanaHome);
+      if (nextStamp !== this.sakanaDbStampByHome.get(sakanaHome)) {
+        this.syncSakanaDbHome(sakanaHome);
+      }
+    }
+    if (this.sakanaMissingAtUpdatedMsByPath.size > 0) {
+      const newWatchDirs: string[] = [];
+      for (const transcriptPath of Array.from(this.sakanaMissingAtUpdatedMsByPath.keys())) {
+        if (!isSafeSakanaTranscriptFile(transcriptPath)) continue;
+        this.sakanaMissingAtUpdatedMsByPath.delete(transcriptPath);
+        const sessionDir = path.dirname(transcriptPath);
+        if (!this.isPathCoveredByWatchRoots(sessionDir) && isSafeSakanaSessionDir(sessionDir)) {
+          newWatchDirs.push(sessionDir);
+        }
+        this.dirtyPaths.add(transcriptPath);
+      }
+      this.ensureWatchRoots(newWatchDirs);
+    }
+  }
+
+  private syncSakanaDbHome(sakanaHome: string): boolean {
     const read = readSakanaSessionsWithStatus(sakanaHome, { bypassCache: true });
     if (read.failed) {
       this.scheduleSakanaDbRetry(sakanaHome, SAKANA_FAILURE_COOLDOWN_MS + 100);
-      return;
+      return false;
     }
+    this.sakanaDbStampByHome.set(sakanaHome, getSakanaStoreStamp(sakanaHome));
 
     let queuedAny = false;
     const newWatchDirs: string[] = [];
@@ -1431,10 +1470,7 @@ export class TraceIndex extends EventEmitter {
     }
 
     this.ensureWatchRoots(newWatchDirs);
-    if (queuedAny) {
-      this.perf.dirtyPathQueue = this.dirtyPaths.size;
-      this.scheduleNextRefresh(DIRTY_REFRESH_DELAY_MS);
-    }
+    return queuedAny;
   }
 
   private isPathCoveredByWatchRoots(targetDir: string): boolean {
@@ -1635,10 +1671,14 @@ export class TraceIndex extends EventEmitter {
     };
     if (useFullRefresh) {
       await this.refreshFull(refreshNowMs, stats);
-    } else if (this.dirtyPaths.size > 0) {
-      await this.refreshDirty(refreshNowMs, stats);
-    } else if (this.hasPendingHydrationWork()) {
-      await this.hydratePendingBatch(refreshNowMs, stats);
+    } else {
+      this.pollSakanaDbHomes();
+      stats.dirtyPathCount = this.dirtyPaths.size;
+      if (this.dirtyPaths.size > 0) {
+        await this.refreshDirty(refreshNowMs, stats);
+      } else if (this.hasPendingHydrationWork()) {
+        await this.hydratePendingBatch(refreshNowMs, stats);
+      }
     }
     if (this.startupStatus.inspectorReady && this.hasPendingHydrationWork()) {
       this.updateStartupProgress();

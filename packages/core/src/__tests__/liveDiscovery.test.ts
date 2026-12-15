@@ -442,4 +442,63 @@ describe("trace watcher", () => {
       index.stop();
     }
   });
+
+  it("discovers new Sakana sessions via WAL stamp polling even when fs watcher emits no WAL event", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agentlens-live-sakana-poll-"));
+    const sakanaHome = path.join(root, ".sakana");
+    const project = path.join(root, "proj-poll");
+    await mkdir(sakanaHome, { recursive: true });
+    const db = new Database(path.join(sakanaHome, "sessions.db"));
+    db.pragma("journal_mode = WAL");
+    db.exec(`
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY,
+        project TEXT NOT NULL,
+        ui_kind TEXT,
+        title TEXT NOT NULL DEFAULT '',
+        name TEXT,
+        model TEXT NOT NULL DEFAULT '',
+        reasoning_effort TEXT NOT NULL DEFAULT '',
+        turns INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        name_is_manual INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+
+    const addedRoots: string[][] = [];
+    const config = sessionLogConfig([{ directory: sakanaHome, logType: "sakana" }]);
+    config.scan.intervalMinMs = 50;
+    config.scan.intervalMaxMs = 100;
+    const index = new TraceIndex(config, {
+      watcherFactory: () => ({
+        addRoots: (roots) => addedRoots.push(roots),
+        close: async () => {},
+      }),
+    });
+    await index.start();
+    try {
+      const sessionId = "1797326900000-55667788";
+      const sessionDir = path.join(project, ".sakana", "sessions");
+      await mkdir(sessionDir, { recursive: true });
+      await writeFile(
+        path.join(sessionDir, `${sessionId}.jsonl`),
+        `${JSON.stringify({ type: "message", ts: 1_797_326_900_000, role: "user", content: "hello poll" })}\n`,
+        "utf8",
+      );
+      db.prepare(
+        `INSERT INTO sessions (id, project, ui_kind, title, name, model, reasoning_effort, turns, created_at, updated_at)
+         VALUES (?, ?, 'cli', 'hello poll', 'Poll Test', 'fugu-max', 'high', 1, 1797326900000, 1797326900000)`,
+      ).run(sessionId, project);
+
+      // No watcher emit: simulates macOS FSEvents skipping in-place SQLite WAL writes.
+      const summary = await waitForSummary(index, sessionId, 3_000);
+      expect(summary?.agent).toBe("sakana");
+      expect(summary?.eventCount).toBe(1);
+      expect(addedRoots).toEqual([[path.resolve(sessionDir)]]);
+    } finally {
+      db.close();
+      index.stop();
+    }
+  });
 });
