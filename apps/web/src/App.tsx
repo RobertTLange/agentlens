@@ -24,6 +24,7 @@ import {
   sortTimelineItems,
   type TimelineSortDirection,
 } from "./view-model.js";
+import { extractTocSnippet } from "./event-preview.js";
 import { groupInspectorEvents, type InspectorEventGroup } from "./inspector-view-model.js";
 import { TraceTree } from "./TraceTree.js";
 import { InspectorStep } from "./InspectorStep.js";
@@ -619,6 +620,14 @@ export function App(): JSX.Element {
     return filteredPageEvents.filter((event) => visibleEventIds.has(event.eventId));
   }, [filteredPageEvents, visibleEventIds]);
 
+  const pageEventById = useMemo(() => {
+    const map = new Map<string, NormalizedEvent>();
+    for (const event of page?.events ?? []) {
+      map.set(event.eventId, event);
+    }
+    return map;
+  }, [page?.events]);
+
   const tocRows = useMemo(() => {
     const rows = sortTimelineItems(
       (page?.toc ?? []).filter((row) => filteredPageEventIdSet.has(row.eventId) && visibleEventIds.has(row.eventId)),
@@ -627,10 +636,12 @@ export function App(): JSX.Element {
     const q = tocQuery.trim().toLowerCase();
     if (!q) return rows;
     return rows.filter((row) => {
-      const search = `${row.index}\n${row.eventKind}\n${row.toolType}\n${row.label}`.toLowerCase();
+      const event = pageEventById.get(row.eventId);
+      const snippet = extractTocSnippet(row, event);
+      const search = `${row.index}\n${row.eventKind}\n${row.toolType}\n${row.label}\n${snippet}`.toLowerCase();
       return search.includes(q);
     });
-  }, [filteredPageEventIdSet, page, tocQuery, timelineSortDirection, visibleEventIds]);
+  }, [filteredPageEventIdSet, page, pageEventById, tocQuery, timelineSortDirection, visibleEventIds]);
 
   const timelineEvents = useMemo(
     () => sortTimelineItems(visibleTimelineEvents, timelineSortDirection),
@@ -2623,10 +2634,21 @@ export function App(): JSX.Element {
           >
             {renderedTocRows.map((row) => {
               const isActive = row.eventId === selectedEventId;
+              const event = pageEventById.get(row.eventId);
+              const snippet = extractTocSnippet(row, event);
+              const hasError = Boolean(event?.hasError);
+              const isTurn = row.eventKind === "user";
+              const rowTooltip = [
+                `#${row.index} · ${row.eventKind}${row.toolType ? ` · ${row.toolType}` : ""}${hasError ? " · Error" : ""}`,
+                snippet || row.label,
+              ]
+                .filter(Boolean)
+                .join("\n");
               return (
                 <button
                   key={row.eventId}
-                  className={`toc-row ${isActive ? "active" : ""} ${enteringEventIds.has(row.eventId) ? "toc-row-enter" : ""}`}
+                  className={`toc-row ${isActive ? "active" : ""} ${isTurn ? "toc-row-turn" : ""} ${hasError ? "has-error" : ""} ${enteringEventIds.has(row.eventId) ? "toc-row-enter" : ""}`}
+                  title={rowTooltip}
                   onClick={() => jumpToEvent(row.eventId)}
                   ref={bindTocRowRef(row.eventId)}
                 >
@@ -2634,6 +2656,7 @@ export function App(): JSX.Element {
                   <span className="mono toc-index">{`#${row.index}`}</span>
                   <span className={classForKind(row.eventKind)}>{row.eventKind}</span>
                   {row.toolType && <span className="kind kind-tool-type">{row.toolType}</span>}
+                  {snippet && <span className="toc-snippet">{snippet}</span>}
                   <span className="mono toc-timestamp">{fmtTimeAgo(row.timestampMs, clockNowMs)}</span>
                 </button>
               );

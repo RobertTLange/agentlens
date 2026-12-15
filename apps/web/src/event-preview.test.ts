@@ -3,6 +3,7 @@ import type { NormalizedEvent } from "@agentlens/contracts";
 import {
   compactFilePath,
   extractReadableSnippet,
+  extractTocSnippet,
   extractToolArgSnippet,
   summarizeLoopWork,
 } from "./event-preview.js";
@@ -156,5 +157,49 @@ describe("event-preview", () => {
       ),
     ).toBe("Fix layout");
     expect(extractReadableSnippet(makeEvent({ eventKind: "system", preview: "system" }))).toBe("");
+  });
+
+  it("extracts concise TOC snippets and hides noisy raw tool-result IDs", () => {
+    const toolEv = makeEvent({
+      eventKind: "tool_use",
+      toolName: "Bash",
+      toolType: "bash",
+      toolArgsText: JSON.stringify({ command: "git status -s" }),
+    });
+    expect(
+      extractTocSnippet(
+        {
+          eventId: "e-1",
+          index: 1,
+          timestampMs: 1_700_000_000_000,
+          eventKind: "tool_use",
+          colorKey: "tool_use",
+          toolType: "bash",
+          label: "Tool: Bash",
+        },
+        toolEv,
+      ),
+    ).toBe("git status -s");
+
+    const noisyResult = makeEvent({
+      eventKind: "tool_result",
+      toolType: "bash",
+      preview: "Result: toolu_01ABCDEF",
+      toolResultText: "",
+    });
+    expect(
+      extractTocSnippet(
+        {
+          eventId: "e-2",
+          index: 2,
+          timestampMs: 1_700_000_000_000,
+          eventKind: "tool_result",
+          colorKey: "tool_result",
+          toolType: "bash",
+          label: "Result: toolu_01ABCDEF",
+        },
+        noisyResult,
+      ),
+    ).toBe("");
   });
 });

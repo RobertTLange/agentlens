@@ -1,4 +1,4 @@
-import type { NormalizedEvent } from "@agentlens/contracts";
+import type { NormalizedEvent, TraceTocItem } from "@agentlens/contracts";
 import type { TraceTreeNode } from "./trace-tree-model.js";
 
 const TOOL_ARG_PATH_KEYS = ["file_path", "filePath", "Path", "path", "TargetFile", "AbsolutePath", "notebook_path"] as const;
@@ -275,4 +275,44 @@ export function summarizeLoopWork(node: TraceTreeNode): LoopWorkSummary {
     badges,
     hasError: errorCount > 0,
   };
+}
+
+const GENERIC_TOC_RESULT_PATTERN = /^result:\s*(?:tool|toolu_|call_|fc_)/i;
+
+export function extractTocSnippet(row: TraceTocItem, event?: NormalizedEvent): string {
+  if (event) {
+    if (event.eventKind === "tool_use") {
+      const arg = extractToolArgSnippet(event, 56);
+      if (arg) return arg;
+      const toolLabel = normalizeShortToolName(event.toolName || event.functionName || "");
+      if (toolLabel && toolLabel.toLowerCase() !== (row.toolType || "").toLowerCase()) {
+        return toolLabel;
+      }
+    } else if (event.eventKind === "tool_result") {
+      if (event.hasError) {
+        const err = extractErrorSnippet(event, 56);
+        if (err) return err;
+      }
+      const out = extractReadableSnippet(event, 56);
+      if (out && !GENERIC_TOC_RESULT_PATTERN.test(out)) return out;
+      return "";
+    } else {
+      const text = extractReadableSnippet(event, 60);
+      if (text) return text;
+    }
+  }
+  const rawLabel = (row.label || "").trim();
+  if (!rawLabel) return "";
+  const cleaned = collapseSingleLine(rawLabel.replace(/^Tool:\s*/i, ""), 56);
+  const lower = cleaned.toLowerCase();
+  if (
+    !cleaned ||
+    GENERIC_SNIPPETS.has(lower) ||
+    GENERIC_TOC_RESULT_PATTERN.test(cleaned) ||
+    lower === row.eventKind.toLowerCase() ||
+    (row.toolType && lower === row.toolType.toLowerCase())
+  ) {
+    return "";
+  }
+  return cleaned;
 }

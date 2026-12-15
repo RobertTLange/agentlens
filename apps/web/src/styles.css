@@ -5239,3 +5239,62 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
   color: var(--error);
   font-weight: 600;
 }
+
+.sessions-workspace .toc-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.sessions-workspace .toc-row > .toc-dot,
+.sessions-workspace .toc-row > .toc-index,
+.sessions-workspace .toc-row > .kind {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.sessions-workspace .toc-row > .toc-snippet {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.69rem;
+  color: var(--muted);
+}
+
+.sessions-workspace .toc-row > .toc-timestamp {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding-left: 6px;
+}
+
+.sessions-workspace .toc-row.toc-row-turn {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 5px 5px;
+  background: color-mix(in srgb, var(--event-user-bg) 35%, transparent);
+}
+
+.sessions-workspace .toc-row.toc-row-turn:first-child {
+  margin-top: 0;
+  border-top: 0;
+  border-radius: 5px;
+}
+
+.sessions-workspace .toc-row.toc-row-turn > .toc-snippet {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.sessions-workspace .toc-row.has-error > .toc-dot {
+  background: var(--error);
+  border-color: var(--error);
+}
+
+.sessions-workspace .toc-row.has-error > .toc-snippet {
+  color: var(--error);
+}

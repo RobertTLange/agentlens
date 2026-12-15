@@ -4061,6 +4061,52 @@ describe("App sessions list live motion", () => {
     expect(toolCallsCard?.textContent).toContain("bash 1");
   });
 
+  it("renders Timeline TOC action snippets, user turn dividers, and error accents", async () => {
+    const selectedTrace = tracesById["trace-c"]!;
+    const events = [
+      {
+        ...makeEvent("toc-user-1", {}),
+        index: 1,
+        eventKind: "user" as const,
+        preview: "Debug failing TOC layout",
+        tocLabel: "Debug failing TOC layout",
+      },
+      {
+        ...makeEvent("toc-tool-2", {}),
+        index: 2,
+        eventKind: "tool_use" as const,
+        toolName: "Bash",
+        toolType: "bash",
+        toolArgsText: JSON.stringify({ command: "npm test -- --run" }),
+        tocLabel: "Tool: Bash",
+      },
+      {
+        ...makeEvent("toc-err-3", {}),
+        index: 3,
+        eventKind: "tool_result" as const,
+        toolType: "bash",
+        hasError: true,
+        toolResultText: "Error: command exited with code 1",
+        tocLabel: "Result: toolu_1",
+      },
+    ];
+    tracePagesById["trace-c"] = makeTracePageWithEvents(selectedTrace, events);
+
+    render(<App />);
+    await waitFor(() => expect(document.querySelectorAll(".toc-row")).toHaveLength(3));
+
+    const rows = Array.from(document.querySelectorAll(".toc-row"));
+    const userRow = rows.find((row) => row.querySelector(".toc-index")?.textContent === "#1")!;
+    const toolRow = rows.find((row) => row.querySelector(".toc-index")?.textContent === "#2")!;
+    const errRow = rows.find((row) => row.querySelector(".toc-index")?.textContent === "#3")!;
+
+    expect(userRow.classList.contains("toc-row-turn")).toBe(true);
+    expect(userRow.querySelector(".toc-snippet")?.textContent).toBe("Debug failing TOC layout");
+    expect(toolRow.querySelector(".toc-snippet")?.textContent).toBe("npm test -- --run");
+    expect(errRow.classList.contains("has-error")).toBe(true);
+    expect(errRow.querySelector(".toc-snippet")?.textContent).toBe("Error: command exited with code 1");
+  });
+
   it("renders model badge from event raw.model metadata", async () => {
     const selectedTrace = tracesById["trace-c"];
     if (!selectedTrace) throw new Error("missing trace-c test fixture");
