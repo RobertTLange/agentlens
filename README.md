@@ -17,7 +17,7 @@
 When agent workflows fail, most debugging time goes into piecing together scattered logs, tool calls, and session state. AgentLens gives you one local place to inspect traces live, compare sessions quickly, and jump from summary to event-level detail in seconds.
 
 
-![AgentLens Inspector in light mode, showing sessions, the trace tree, and the timeline table of contents](docs/inspector-2026-12-15.png)
+![AgentLens Inspector in light mode, showing sessions, the trace tree, and the timeline table of contents](docs/inspector.png)
 
 The Inspector brings the session list, expandable trace tree, and event timeline together. Select a session to explore model calls, token usage, reasoning, and tool activity.
 
@@ -101,11 +101,11 @@ node -e 'const p=process.argv[1]; console.log(`http://localhost:8787/trace-file/
 
 Open a session or event to inspect its trace tree alongside model usage, input and output tokens, cached input, and timing. The detail drawer also provides Preview and Data tabs for exploring the selected event.
 
-![AgentLens session trace details in light mode, showing the trace tree and recorded model usage](docs/session-trace-details-2026-12-15.png)
+![AgentLens session trace details in light mode, showing the trace tree and recorded model usage](docs/session-trace-details.png)
 
 ## Activity View
 
-![AgentLens Activity in light mode, showing the daily session timeline and weekly heatmap](docs/activity-2026-12-15.png)
+![AgentLens Activity in light mode, showing the daily session timeline and weekly heatmap](docs/activity.png)
 
 ### How Activity Is Computed
 
