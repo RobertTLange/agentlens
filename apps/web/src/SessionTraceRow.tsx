@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { SessionActivityStatus, TraceSummary } from "@agentlens/contracts";
-import { iconForAgent, pathTail } from "./view-model.js";
+import { formatUsd, formatUsdCompact, iconForAgent, pathTail } from "./view-model.js";
 
 const ACTIVITY_BIN_COUNT = 12;
 const ACTIVITY_SPARKLINE_WIDTH = 56;
@@ -459,6 +459,15 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
   const activityHoverSections = buildActivityHoverSections(trace, activitySparkline, fmtTime);
   const compositionPie = buildCompositionPie(trace);
   const compositionTooltip = describeCompositionTooltip(compositionPie);
+  const compactCost =
+    typeof trace.costEstimateUsd === "number" && Number.isFinite(trace.costEstimateUsd) && trace.costEstimateUsd > 0
+      ? formatUsdCompact(trace.costEstimateUsd)
+      : "";
+  const ctxPct =
+    typeof trace.contextWindowPct === "number" && Number.isFinite(trace.contextWindowPct)
+      ? Math.max(0, Math.min(100, trace.contextWindowPct))
+      : null;
+  const ctxTone = ctxPct != null ? (ctxPct >= 90 ? "ctx-high" : ctxPct >= 75 ? "ctx-warn" : "") : "";
   const inputRef = useRef<HTMLInputElement | null>(null);
   const pulseRafRef = useRef<number | null>(null);
   const pulseClearTimerRef = useRef<number | null>(null);
@@ -695,6 +704,20 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
               </button>
             )}
           </div>
+          {(compactCost || ctxPct != null) && (
+            <span className="trace-row-vitals mono">
+              {compactCost && (
+                <span className="trace-row-cost" title={`Estimated cost: ${formatUsd(trace.costEstimateUsd)}`}>
+                  {compactCost}
+                </span>
+              )}
+              {ctxPct != null && (
+                <span className={`trace-row-ctx ${ctxTone}`} title={`Context window occupancy: ${ctxPct.toFixed(1)}%`}>
+                  {`${Math.round(ctxPct)}% ctx`}
+                </span>
+              )}
+            </span>
+          )}
           <span className="trace-agent-icon-wrap">
             {traceIcon ? (
               <img className="trace-agent-icon" src={traceIcon} alt={`${trace.agent} icon`} loading="lazy" />

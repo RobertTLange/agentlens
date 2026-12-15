@@ -2473,7 +2473,7 @@ export function App(): JSX.Element {
           </div>
         </section>
 
-        <TraceTree key={selectedId} events={visibleTimelineEvents} measurements={timelineMeasurements} selectedEventId={selectedEventId} onSelectEvent={jumpToEvent} />
+        <TraceTree key={selectedId} sessionSummary={page?.summary ?? selectedTraceSummary} events={visibleTimelineEvents} measurements={timelineMeasurements} selectedEventId={selectedEventId} onSelectEvent={jumpToEvent} />
 
         <section className="panel toc-panel">
           <div className="panel-head toc-head">

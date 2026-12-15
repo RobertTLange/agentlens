@@ -4724,6 +4724,21 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 .trace-tree-hotspot { grid-column: 1 / -1; display: block; height: 2px; margin-top: 4px; border-radius: 999px; background: color-mix(in srgb, var(--line) 75%, transparent); overflow: hidden; }
 .trace-tree-hotspot > span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), #6366f1); }
 .trace-tree-hotspot.is-hot > span { background: linear-gradient(90deg, #f59e0b, #ef4444); }
+.trace-tree-vitals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); font-size: 0.63rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.trace-tree-vital-cost { color: var(--accent); font-weight: 600; }
+.trace-tree-vital-ctx { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; }
+.trace-tree-vital-ctx.ctx-warn { color: #d97706; }
+.trace-tree-vital-ctx.ctx-high { color: var(--danger); font-weight: 600; }
+.trace-tree-ctx-track { display: inline-block; width: 34px; height: 4px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.trace-tree-ctx-track > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.trace-tree-vital-ctx.ctx-warn .trace-tree-ctx-track > span { background: #f59e0b; }
+.trace-tree-vital-ctx.ctx-high .trace-tree-ctx-track > span { background: var(--danger); }
+.trace-row-vitals { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; font-size: 0.6rem; font-variant-numeric: tabular-nums; color: var(--subtle-ink); }
+.trace-row-cost { color: var(--secondary-ink); font-weight: 600; }
+.trace-row-ctx { padding: 1px 5px; border-radius: 999px; background: var(--surface-raised); color: var(--muted); }
+.trace-row-ctx.ctx-warn { background: color-mix(in srgb, #f59e0b 16%, transparent); color: #b45309; }
+.trace-row-ctx.ctx-high { background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); font-weight: 600; }
+:root[data-theme="dark"] .trace-row-ctx.ctx-warn { color: #fbbf24; }
 .trace-tree-toggle, .trace-tree-leaf { flex: 0 0 22px; width: 22px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--subtle-ink); }
 .trace-tree-toggle { cursor: pointer; }
 .trace-tree-toggle:hover { background: var(--surface-raised); color: var(--muted); }
