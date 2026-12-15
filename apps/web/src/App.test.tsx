@@ -5718,22 +5718,25 @@ describe("App sessions list live motion", () => {
     ]);
 
     const view = render(<App />);
-    await waitFor(() => expect(document.querySelector(".trace-tree-subagents-bar")).toBeTruthy());
-    expect(document.querySelector(".trace-tree-subagents-bar")?.textContent).toContain("Subagents (1)");
-    expect(document.querySelector(".trace-tree-subagents-bar")?.textContent).toContain("Explore");
+    await waitFor(() => expect(view.getByRole("button", { name: "Subagents (1)" })).toBeTruthy());
+    // Popover is closed by default so TraceTree header stays y-aligned with sibling columns
+    expect(document.querySelector(".trace-tree-subagents-popover")).toBeNull();
+    fireEvent.click(view.getByRole("button", { name: "Subagents (1)" }));
+    expect(document.querySelector(".trace-tree-subagents-popover")?.textContent).toContain("Explore");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector(".trace-tree-subagents-popover")).toBeNull();
 
     // Expand turn #1 to reveal the spawning tool_use row with its inline linked subagent button
     fireEvent.click(view.getByRole("button", { name: "Expand branch #1" }));
     const inlineLink = view.getByRole("button", { name: "Open subagent Explore: Scan config files" });
     expect(inlineLink).toBeTruthy();
 
-    // Clicking the inline subagent link switches into the subagent and renders the Master breadcrumb
+    // Clicking the inline subagent link switches into the subagent and renders the compact Master header pill
     fireEvent.click(inlineLink);
-    await waitFor(() => expect(document.querySelector(".trace-tree-parent-breadcrumb")).toBeTruthy());
-    expect(document.querySelector(".trace-tree-parent-breadcrumb")?.textContent).toContain("Master: Master build audit");
+    await waitFor(() => expect(view.getByRole("button", { name: "Back to master: Master build audit" })).toBeTruthy());
 
-    // Clicking the Master breadcrumb navigates back to the master session
-    fireEvent.click(document.querySelector<HTMLButtonElement>(".trace-tree-parent-link")!);
-    await waitFor(() => expect(document.querySelector(".trace-tree-subagents-bar")).toBeTruthy());
+    // Clicking the Master button navigates back to the master session
+    fireEvent.click(view.getByRole("button", { name: "Back to master: Master build audit" }));
+    await waitFor(() => expect(view.getByRole("button", { name: "Subagents (1)" })).toBeTruthy());
   });
 });

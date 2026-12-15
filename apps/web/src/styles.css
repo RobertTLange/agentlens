@@ -5467,86 +5467,129 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
   opacity: 0.78;
 }
 
-/* Subagent cross-links and parent breadcrumb in TraceTree */
-.trace-tree-parent-breadcrumb {
-  display: flex;
+/* Subagent header actions, popover menu, and inline links in TraceTree */
+.trace-tree-parent-nav {
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.trace-tree-header-pill {
+  height: 30px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
   gap: 5px;
-  padding: 5px 8px;
-  border-radius: 7px;
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
-  font-size: 0.67rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--secondary-ink);
+  font-size: 0.66rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.trace-tree-header-pill:hover {
+  background: var(--surface-raised);
+  border-color: var(--accent);
+  color: var(--ink);
 }
 
 .trace-tree-parent-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border: 0;
-  background: transparent;
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line-strong));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
   color: var(--selected-ink);
-  font: inherit;
   font-weight: 600;
-  padding: 0;
-  cursor: pointer;
 }
 
 .trace-tree-parent-link:hover {
-  text-decoration: underline;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--selected-ink);
 }
 
-.trace-tree-breadcrumb-sep {
-  color: var(--subtle-ink);
+.trace-tree-subagents-trigger.has-running {
+  border-color: color-mix(in srgb, var(--ok) 48%, var(--line-strong));
+  background: color-mix(in srgb, var(--ok) 10%, var(--surface));
+  color: var(--ok);
 }
 
-.trace-tree-subagents-bar {
+.trace-tree-subagents-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.trace-tree-subagents-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  width: min(380px, calc(100vw - 40px));
+  max-height: min(360px, 60vh);
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  overflow: hidden;
 }
 
-.trace-tree-subagents-label {
-  font-size: 0.63rem;
+:root[data-theme="dark"] .trace-tree-subagents-popover {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+}
+
+.trace-tree-subagents-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-head);
+  font-size: 0.64rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.03em;
   color: var(--muted);
 }
 
-.trace-tree-subagents-chips {
+.trace-tree-subagents-popover-running {
+  color: var(--ok);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.trace-tree-subagents-popover-list {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  overflow-y: auto;
 }
 
 .trace-tree-subagent-chip {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  padding: 2px 7px;
-  border-radius: 6px;
-  border: 1px solid var(--line-strong);
-  background: var(--panel);
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
   color: var(--ink);
-  font-size: 0.64rem;
+  font-size: 0.66rem;
   line-height: 1.35;
+  text-align: left;
   cursor: pointer;
 }
 
 .trace-tree-subagent-chip:hover {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
 }
 
 .trace-tree-subagent-chip.is-running {
@@ -5560,7 +5603,8 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 }
 
 .trace-tree-subagent-chip-title {
-  max-width: 150px;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -6,7 +6,7 @@ import { matchSubagentsToParentEvents } from "./subagent-tree.js";
 import {
   TraceTreeInlineSubagentLinks,
   TraceTreeParentBreadcrumb,
-  TraceTreeSubagentsBar,
+  TraceTreeSubagentsMenu,
 } from "./TraceTreeSubagentLinks.js";
 import { formatCompactNumber, formatUsd, formatUsdCompact, type TimelineSortDirection } from "./view-model.js";
 
@@ -321,6 +321,16 @@ function TraceTreeComponent({
         <div className="trace-tree-head-top">
           <h2>Trace tree</h2>
           <div className="trace-tree-head-actions">
+            {parentTrace && onSelectTrace && (
+              <TraceTreeParentBreadcrumb
+                parentTrace={parentTrace}
+                rootMasterTrace={rootMasterTrace}
+                onSelectTrace={onSelectTrace}
+              />
+            )}
+            {subagents && subagents.length > 0 && onSelectTrace && (
+              <TraceTreeSubagentsMenu subagents={subagents} onSelectTrace={onSelectTrace} />
+            )}
             {headerActions}
             <button type="button" className="sort-toggle sort-icon" title={branchAction} aria-label={branchAction} disabled={!branchEntries.length} onClick={() => {
               if (hasNonLoopRootGroup) {
@@ -391,16 +401,6 @@ function TraceTreeComponent({
             </div>
           );
         })()}
-        {parentTrace && onSelectTrace && (
-          <TraceTreeParentBreadcrumb
-            parentTrace={parentTrace}
-            rootMasterTrace={rootMasterTrace}
-            onSelectTrace={onSelectTrace}
-          />
-        )}
-        {subagents && subagents.length > 0 && onSelectTrace && (
-          <TraceTreeSubagentsBar subagents={subagents} onSelectTrace={onSelectTrace} />
-        )}
       </div>
       <div className="trace-tree-scroll" ref={scrollRef}>
         <ul className="trace-tree-list">

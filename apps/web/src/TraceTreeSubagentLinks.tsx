@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import type { TraceSummary } from "@agentlens/contracts";
 import { formatUsdCompact } from "./view-model.js";
 
@@ -27,72 +28,123 @@ export function TraceTreeParentBreadcrumb({
   onSelectTrace: (traceId: string) => void;
 }): JSX.Element {
   const showRootSeparately = Boolean(rootMasterTrace && rootMasterTrace.id !== parentTrace.id);
+  const target = showRootSeparately && rootMasterTrace ? rootMasterTrace : parentTrace;
   return (
-    <nav className="trace-tree-parent-breadcrumb mono" aria-label="Parent session navigation">
-      {showRootSeparately && rootMasterTrace && (
-        <>
-          <button
-            type="button"
-            className="trace-tree-parent-link"
-            onClick={() => onSelectTrace(rootMasterTrace.id)}
-            title={`Jump to master session: ${shortTraceTitle(rootMasterTrace)}`}
-          >
-            <span aria-hidden="true">←</span>
-            <span>Master: {shortTraceTitle(rootMasterTrace)}</span>
-          </button>
-          <span className="trace-tree-breadcrumb-sep" aria-hidden="true">/</span>
-        </>
-      )}
+    <span className="trace-tree-parent-nav" role="navigation" aria-label="Parent session navigation">
       <button
         type="button"
-        className="trace-tree-parent-link"
-        onClick={() => onSelectTrace(parentTrace.id)}
-        title={`Jump to parent session: ${shortTraceTitle(parentTrace)}`}
+        className="trace-tree-header-pill trace-tree-parent-link mono"
+        onClick={() => onSelectTrace(target.id)}
+        title={`Back to master session: ${shortTraceTitle(target)}`}
+        aria-label={`Back to master: ${shortTraceTitle(target)}`}
       >
-        {!showRootSeparately && <span aria-hidden="true">←</span>}
-        <span>{showRootSeparately ? shortTraceTitle(parentTrace) : `Master: ${shortTraceTitle(parentTrace)}`}</span>
+        <span aria-hidden="true">←</span>
+        <span>Master</span>
       </button>
-    </nav>
+      {showRootSeparately && (
+        <button
+          type="button"
+          className="trace-tree-header-pill trace-tree-parent-link mono"
+          onClick={() => onSelectTrace(parentTrace.id)}
+          title={`Back to parent subagent: ${shortTraceTitle(parentTrace)}`}
+          aria-label={`Back to parent: ${shortTraceTitle(parentTrace)}`}
+        >
+          <span aria-hidden="true">↑</span>
+          <span>Parent</span>
+        </button>
+      )}
+    </span>
   );
 }
 
-export function TraceTreeSubagentsBar({
+export function TraceTreeSubagentsMenu({
   subagents,
   onSelectTrace,
 }: {
   subagents: TraceSummary[];
   onSelectTrace: (traceId: string) => void;
 }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const runningCount = subagents.reduce((count, sub) => count + (sub.activityStatus === "running" ? 1 : 0), 0);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Node | null;
+      if (target && containerRef.current && !containerRef.current.contains(target)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
   return (
-    <div className="trace-tree-subagents-bar" aria-label="Linked subagents">
-      <span className="trace-tree-subagents-label mono">{`Subagents (${subagents.length})`}</span>
-      <div className="trace-tree-subagents-chips">
-        {subagents.map((sub) => {
-          const role = sub.subagentRole?.trim() || "subagent";
-          const cost =
-            typeof sub.costEstimateUsd === "number" && Number.isFinite(sub.costEstimateUsd) && sub.costEstimateUsd > 0
-              ? formatUsdCompact(sub.costEstimateUsd)
-              : "";
-          const dur = formatSubagentDuration(sub);
-          const isRunning = sub.activityStatus === "running";
-          return (
-            <button
-              key={sub.id}
-              type="button"
-              className={`trace-tree-subagent-chip mono${isRunning ? " is-running" : ""}`}
-              onClick={() => onSelectTrace(sub.id)}
-              title={`Open subagent ${role}: ${shortTraceTitle(sub)}`}
-            >
-              {isRunning && <span className="trace-subagent-running-dot" aria-hidden="true" />}
-              <span className="trace-tree-subagent-chip-role">{role}</span>
-              <span className="trace-tree-subagent-chip-title">{shortTraceTitle(sub)}</span>
-              {dur && <span className="trace-tree-subagent-chip-meta">{dur}</span>}
-              {cost && <span className="trace-tree-subagent-chip-cost">{cost}</span>}
-              <span aria-hidden="true">↗</span>
-            </button>
-          );
-        })}
-      </div>
+    <div className="trace-tree-subagents-menu-wrap" ref={containerRef}>
+      <button
+        type="button"
+        className={`trace-tree-header-pill trace-tree-subagents-trigger mono${runningCount > 0 ? " has-running" : ""}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Subagents (${subagents.length})`}
+        title={
+          runningCount > 0
+            ? `${runningCount} running · ${subagents.length} linked subagent${subagents.length === 1 ? "" : "s"}`
+            : `${subagents.length} linked subagent${subagents.length === 1 ? "" : "s"}`
+        }
+        onClick={() => setOpen((current) => !current)}
+      >
+        {runningCount > 0 && <span className="trace-subagent-running-dot" aria-hidden="true" />}
+        <span>{`Subagents ${subagents.length}`}</span>
+        <span className="trace-subagent-chevron" aria-hidden="true">{open ? "▴" : "▾"}</span>
+      </button>
+      {open && (
+        <div className="trace-tree-subagents-popover" role="menu" aria-label="Linked subagents">
+          <div className="trace-tree-subagents-popover-head mono">
+            <span>{`Subagents (${subagents.length})`}</span>
+            {runningCount > 0 && <span className="trace-tree-subagents-popover-running">{`${runningCount} running`}</span>}
+          </div>
+          <div className="trace-tree-subagents-popover-list">
+            {subagents.map((sub) => {
+              const role = sub.subagentRole?.trim() || "subagent";
+              const cost =
+                typeof sub.costEstimateUsd === "number" && Number.isFinite(sub.costEstimateUsd) && sub.costEstimateUsd > 0
+                  ? formatUsdCompact(sub.costEstimateUsd)
+                  : "";
+              const dur = formatSubagentDuration(sub);
+              const isRunning = sub.activityStatus === "running";
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  role="menuitem"
+                  className={`trace-tree-subagent-chip mono${isRunning ? " is-running" : ""}`}
+                  onClick={() => {
+                    setOpen(false);
+                    onSelectTrace(sub.id);
+                  }}
+                  title={`Open subagent ${role}: ${shortTraceTitle(sub)}`}
+                >
+                  {isRunning && <span className="trace-subagent-running-dot" aria-hidden="true" />}
+                  <span className="trace-tree-subagent-chip-role">{role}</span>
+                  <span className="trace-tree-subagent-chip-title">{shortTraceTitle(sub)}</span>
+                  {dur && <span className="trace-tree-subagent-chip-meta">{dur}</span>}
+                  {cost && <span className="trace-tree-subagent-chip-cost">{cost}</span>}
+                  <span aria-hidden="true">↗</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
