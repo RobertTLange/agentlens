@@ -5,7 +5,9 @@ import {
   collectAncestorIds,
   filterSessionTree,
   findRootMaster,
+  limitRecentTraceForest,
   matchSubagentsToParentEvents,
+  pickPreferredDefaultTraceId,
 } from "./subagent-tree.js";
 
 function makeSummary(overrides: Partial<TraceSummary>): TraceSummary {
@@ -154,5 +156,60 @@ describe("subagent-tree", () => {
     expect(matched.byParentEventId.get("e-call-2")?.map((s) => s.id)).toEqual(["s2"]);
     expect(matched.byParentEventId.get("e-call-3")?.map((s) => s.id)).toEqual(["s3"]);
     expect(matched.unmatched.map((s) => s.id)).toEqual(["s4"]);
+  });
+
+  it("does not falsely match Claude/Cursor subagents by shared parentSessionId in unrelated tool results", () => {
+    const parentEvents = [
+      makeEvent({
+        eventId: "e-unrelated",
+        eventKind: "tool_result",
+        toolResultText: "echo sess-shared-master",
+        timestampMs: 10_000,
+      }),
+      makeEvent({ eventId: "e-codex-spawn", toolName: "spawn_agent", timestampMs: 20_000 }),
+    ];
+    const sharedChild = makeSummary({
+      id: "sub-claude",
+      parentTraceId: "t-master",
+      sessionId: "sess-shared-master",
+      parentSessionId: "sess-shared-master",
+      firstEventTs: 99_000,
+    });
+    const codexChild = makeSummary({
+      id: "sub-codex",
+      agent: "codex",
+      parentTraceId: "t-master",
+      sessionId: "thread-child-99",
+      parentSessionId: "thread-master-1",
+      firstEventTs: 22_000,
+    });
+    const matched = matchSubagentsToParentEvents(parentEvents, [sharedChild, codexChild]);
+    expect(matched.byParentEventId.get("e-unrelated")).toBeUndefined();
+    expect(matched.unmatched.map((s) => s.id)).toEqual(["sub-claude"]);
+    expect(matched.byParentEventId.get("e-codex-spawn")?.map((s) => s.id)).toEqual(["sub-codex"]);
+  });
+
+  it("preserves old master roots with newer subagents under limitRecentTraceForest and picks master as default", () => {
+    const oldMaster = makeSummary({ id: "m-old", lastEventTs: 1_000 });
+    const newerChild = makeSummary({ id: "c-new", parentTraceId: "m-old", lastEventTs: 50_000 });
+    const otherRoot = makeSummary({ id: "m-mid", lastEventTs: 20_000 });
+
+    const limited = limitRecentTraceForest([newerChild, otherRoot, oldMaster], 1);
+    expect(limited.map((t) => t.id).sort()).toEqual(["c-new", "m-old"]);
+    expect(pickPreferredDefaultTraceId([newerChild, oldMaster])).toBe("m-old");
+  });
+
+  it("prunes unrelated idle siblings when filtering by running status", () => {
+    const master = makeSummary({ id: "m1", activityStatus: "idle" });
+    const runningChild = makeSummary({ id: "c-run", parentTraceId: "m1", activityStatus: "running" });
+    const idleChild = makeSummary({ id: "c-idle", parentTraceId: "m1", activityStatus: "idle" });
+    const forest = buildSessionTree([master, runningChild, idleChild]);
+    const filtered = filterSessionTree(
+      forest.roots,
+      (trace) => trace.activityStatus === "running",
+      { pruneUnmatchedChildren: "when_status_filtered" },
+    );
+    expect(filtered.roots[0]?.trace.id).toBe("m1");
+    expect(filtered.roots[0]?.children.map((c) => c.trace.id)).toEqual(["c-run"]);
   });
 });

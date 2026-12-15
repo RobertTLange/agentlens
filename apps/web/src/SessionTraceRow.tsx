@@ -510,9 +510,13 @@ function SessionTraceRowComponent(props: SessionTraceRowProps): JSX.Element {
     typeof displayCostUsd === "number" && Number.isFinite(displayCostUsd) && displayCostUsd > 0
       ? formatUsdCompact(displayCostUsd)
       : "";
+  const hasOwnCost =
+    typeof trace.costEstimateUsd === "number" && Number.isFinite(trace.costEstimateUsd) && trace.costEstimateUsd >= 0;
   const costTooltip =
     subagentRollup && subagentCount > 0 && subagentRollup.subagentsCostUsd !== null && subagentRollup.subagentsCostUsd > 0
-      ? `Estimated cost: ${formatUsd(displayCostUsd)} (${formatUsd(trace.costEstimateUsd)} session + ${formatUsd(subagentRollup.subagentsCostUsd)} across ${pluralize(subagentCount, "subagent")})`
+      ? hasOwnCost
+        ? `Estimated cost: ${formatUsd(displayCostUsd)} (${formatUsd(trace.costEstimateUsd)} session + ${formatUsd(subagentRollup.subagentsCostUsd)} across ${pluralize(subagentCount, "subagent")})`
+        : `Estimated cost: ${formatUsd(displayCostUsd)} (across ${pluralize(subagentCount, "subagent")})`
       : `Estimated cost: ${formatUsd(displayCostUsd)}`;
   const ctxPct =
     typeof trace.contextWindowPct === "number" && Number.isFinite(trace.contextWindowPct)

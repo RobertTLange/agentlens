@@ -30,8 +30,11 @@ const SUBAGENT_TOOL_NAMES = new Set([
   "agent",
   "task",
   "invoke_subagent",
+  "spawn_agent",
   "spawn_subagent",
+  "spawn_sub_agent",
   "run_subagent",
+  "run_sub_agent",
   "subagent",
 ]);
 
@@ -165,8 +168,10 @@ export function buildSessionTree(traces: TraceSummary[]): SessionTreeForest {
 export function filterSessionTree(
   roots: SessionTreeNode[],
   predicate: (trace: TraceSummary, rollup: SubagentRollup) => boolean,
+  options?: { pruneUnmatchedChildren?: "when_status_filtered" | "never" },
 ): { roots: SessionTreeNode[]; autoExpandedIds: Set<string> } {
   const autoExpandedIds = new Set<string>();
+  const pruneUnmatched = options?.pruneUnmatchedChildren === "when_status_filtered";
 
   const filterNode = (node: SessionTreeNode): SessionTreeNode | null => {
     const ownMatches = predicate(node.trace, node.rollup);
@@ -179,11 +184,11 @@ export function filterSessionTree(
       autoExpandedIds.add(node.trace.id);
       return {
         ...node,
-        children: ownMatches ? node.children : matchedChildren,
+        children: ownMatches && !pruneUnmatched ? node.children : matchedChildren,
       };
     }
     if (ownMatches) {
-      return node;
+      return pruneUnmatched ? { ...node, children: [] } : node;
     }
     return null;
   };
@@ -194,6 +199,31 @@ export function filterSessionTree(
     if (kept) filteredRoots.push(kept);
   }
   return { roots: filteredRoots, autoExpandedIds };
+}
+
+/**
+ * Limits traces to the top `maxRoots` root sessions (ranked by effective activity)
+ * while preserving all attached descendants so subagents are never re-orphaned.
+ */
+export function limitRecentTraceForest(traces: TraceSummary[], maxRoots: number): TraceSummary[] {
+  if (traces.length === 0) return [];
+  const forest = buildSessionTree(traces);
+  const selectedRoots = forest.roots.slice(0, Math.max(1, maxRoots));
+  const includedIds = new Set<string>();
+  const stack: SessionTreeNode[] = [...selectedRoots];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (includedIds.has(current.trace.id)) continue;
+    includedIds.add(current.trace.id);
+    for (const child of current.children) stack.push(child);
+  }
+  return traces.filter((trace) => includedIds.has(trace.id));
+}
+
+export function pickPreferredDefaultTraceId(traces: TraceSummary[]): string {
+  if (traces.length === 0) return "";
+  const forest = buildSessionTree(traces);
+  return forest.roots[0]?.trace.id ?? traces[0]?.id ?? "";
 }
 
 export function collectAncestorIds(byId: Map<string, SessionTreeNode>, traceId: string): string[] {
@@ -256,17 +286,28 @@ export function matchSubagentsToParentEvents(
   const toolUseById = new Map<string, NormalizedEvent>();
   const spawnToolUses: NormalizedEvent[] = [];
   const resultToolUseByEventId = new Map<string, NormalizedEvent>();
+  const searchableParentEvents: Array<{ targetEvent: NormalizedEvent; haystack: string }> = [];
 
   for (const event of parentEvents) {
     if (event.eventKind === "tool_use") {
       if (event.toolUseId) toolUseById.set(event.toolUseId, event);
       if (event.toolCallId) toolUseById.set(event.toolCallId, event);
-      if (isSubagentSpawnTool(event)) spawnToolUses.push(event);
+      if (isSubagentSpawnTool(event)) {
+        spawnToolUses.push(event);
+        searchableParentEvents.push({
+          targetEvent: event,
+          haystack: `${event.toolResultText}\n${event.toolArgsText}\n${event.preview}`,
+        });
+      }
     } else if (event.eventKind === "tool_result") {
       const parentCall =
         (event.toolCallId ? toolUseById.get(event.toolCallId) : undefined) ??
         (event.toolUseId ? toolUseById.get(event.toolUseId) : undefined);
       if (parentCall) resultToolUseByEventId.set(event.eventId, parentCall);
+      searchableParentEvents.push({
+        targetEvent: parentCall ?? event,
+        haystack: `${event.toolResultText}\n${event.toolArgsText}\n${event.preview}`,
+      });
     }
   }
 
@@ -289,16 +330,17 @@ export function matchSubagentsToParentEvents(
       }
     }
 
-    // 2. Child sessionId mentioned in a tool_result or spawn tool_use
+    // 2. Child sessionId mentioned in a tool_result or spawn tool_use.
+    // Skip when child shares parentSessionId (Claude/Cursor subagents share master sessionId).
     let matchedBySessionId: NormalizedEvent | null = null;
-    if (child.sessionId && child.sessionId.length >= 6) {
-      for (const event of parentEvents) {
-        if (event.eventKind !== "tool_result" && !isSubagentSpawnTool(event)) continue;
-        const haystack = `${event.toolResultText}\n${event.toolArgsText}\n${event.preview}`;
-        if (!haystack.includes(child.sessionId)) continue;
-        matchedBySessionId = event.eventKind === "tool_result"
-          ? (resultToolUseByEventId.get(event.eventId) ?? event)
-          : event;
+    const hasDistinctChildSessionId =
+      Boolean(child.sessionId) &&
+      child.sessionId.length >= 6 &&
+      child.sessionId !== child.parentSessionId;
+    if (hasDistinctChildSessionId) {
+      for (const candidate of searchableParentEvents) {
+        if (!candidate.haystack.includes(child.sessionId)) continue;
+        matchedBySessionId = candidate.targetEvent;
         break;
       }
     }

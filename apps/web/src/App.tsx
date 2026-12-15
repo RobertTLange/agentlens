@@ -32,8 +32,9 @@ import {
   collectAncestorIds,
   filterSessionTree,
   findRootMaster,
+  limitRecentTraceForest,
+  pickPreferredDefaultTraceId,
   type SessionTreeNode,
-  type SubagentRollup,
 } from "./subagent-tree.js";
 import { InspectorStep } from "./InspectorStep.js";
 import { buildAgentLoopTree, traceTreeMeasurements, traceGroupUsage } from "./trace-tree-model.js";
@@ -197,7 +198,7 @@ function sortTraces(traces: TraceSummary[]): TraceSummary[] {
 }
 
 function limitRecentTraces(traces: TraceSummary[]): TraceSummary[] {
-  return sortTraces(traces).slice(0, RECENT_TRACE_LIMIT);
+  return sortTraces(limitRecentTraceForest(traces, RECENT_TRACE_LIMIT));
 }
 
 function summaryNumberStamp(value: number | null | undefined, digits = 6): string {
@@ -579,26 +580,26 @@ export function App(): JSX.Element {
     };
   }, []);
 
+  const fullSessionForest = useMemo(() => buildSessionTree(traces), [traces]);
+  const renderSessionForest = useMemo(() => buildSessionTree(sessionRenderTraces), [sessionRenderTraces]);
   const sessionErrorCount = useMemo(
-    () => traces.reduce((count, trace) => count + (trace.errorCount > 0 ? 1 : 0), 0),
-    [traces],
+    () => fullSessionForest.roots.reduce((count, root) => count + (root.rollup.errorCount > 0 ? 1 : 0), 0),
+    [fullSessionForest.roots],
   );
   const availableSessionAgents = useMemo(() => {
     const counts = new Map<AgentKind, number>();
-    for (const trace of traces) {
-      counts.set(trace.agent, (counts.get(trace.agent) ?? 0) + 1);
+    for (const root of fullSessionForest.roots) {
+      counts.set(root.trace.agent, (counts.get(root.trace.agent) ?? 0) + 1);
     }
     return Array.from(counts.entries())
       .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
       .map(([agent, count]) => ({ agent, count }));
-  }, [traces]);
+  }, [fullSessionForest.roots]);
   const matchesSessionNode = useCallback(
-    (trace: TraceSummary, rollup?: SubagentRollup): boolean => {
-      const effectiveStatus = rollup && rollup.totalSubagents > 0 ? rollup.effectiveStatus : trace.activityStatus;
-      const effectiveErrors = rollup && rollup.totalSubagents > 0 ? rollup.errorCount : trace.errorCount;
-      if (sessionStatusFilter === "running" && effectiveStatus !== "running") return false;
-      if (sessionStatusFilter === "waiting_input" && effectiveStatus !== "waiting_input") return false;
-      if (sessionStatusFilter === "errors" && effectiveErrors <= 0) return false;
+    (trace: TraceSummary): boolean => {
+      if (sessionStatusFilter === "running" && trace.activityStatus !== "running") return false;
+      if (sessionStatusFilter === "waiting_input" && trace.activityStatus !== "waiting_input") return false;
+      if (sessionStatusFilter === "errors" && trace.errorCount <= 0) return false;
       if (sessionAgentFilter && trace.agent !== sessionAgentFilter) return false;
       const q = query.trim().toLowerCase();
       if (!q) return true;
@@ -608,19 +609,18 @@ export function App(): JSX.Element {
     [query, sessionAgentFilter, sessionStatusFilter],
   );
   const hasActiveSessionFilter = Boolean(query.trim() || sessionStatusFilter !== "all" || sessionAgentFilter);
-  const fullSessionForest = useMemo(() => buildSessionTree(traces), [traces]);
-  const renderSessionForest = useMemo(() => buildSessionTree(sessionRenderTraces), [sessionRenderTraces]);
+  const filterChildrenMode = sessionStatusFilter !== "all" ? "when_status_filtered" : "never";
   const selectedAncestorIds = useMemo(
     () => new Set(selectedId ? collectAncestorIds(fullSessionForest.byId, selectedId) : []),
     [fullSessionForest.byId, selectedId],
   );
   const filteredFullTree = useMemo(
-    () => filterSessionTree(fullSessionForest.roots, matchesSessionNode),
-    [fullSessionForest.roots, matchesSessionNode],
+    () => filterSessionTree(fullSessionForest.roots, matchesSessionNode, { pruneUnmatchedChildren: filterChildrenMode }),
+    [filterChildrenMode, fullSessionForest.roots, matchesSessionNode],
   );
   const filteredRenderTree = useMemo(
-    () => filterSessionTree(renderSessionForest.roots, matchesSessionNode),
-    [renderSessionForest.roots, matchesSessionNode],
+    () => filterSessionTree(renderSessionForest.roots, matchesSessionNode, { pruneUnmatchedChildren: filterChildrenMode }),
+    [filterChildrenMode, renderSessionForest.roots, matchesSessionNode],
   );
   const filteredTraces = useMemo(
     () => filteredFullTree.roots.map((node) => node.trace),
@@ -641,11 +641,11 @@ export function App(): JSX.Element {
   const isSubagentGroupExpanded = useCallback(
     (node: SessionTreeNode): boolean => {
       if (node.children.length === 0) return false;
+      if (selectedAncestorIds.has(node.trace.id)) return true;
+      if (hasActiveSessionFilter && filteredRenderTree.autoExpandedIds.has(node.trace.id)) return true;
       const explicit = subagentExpansionById.get(node.trace.id);
       if (explicit !== undefined) return explicit === "expanded";
       if (node.rollup.runningSubagents > 0) return true;
-      if (selectedAncestorIds.has(node.trace.id)) return true;
-      if (hasActiveSessionFilter && filteredRenderTree.autoExpandedIds.has(node.trace.id)) return true;
       return false;
     },
     [filteredRenderTree.autoExpandedIds, hasActiveSessionFilter, selectedAncestorIds, subagentExpansionById],
@@ -1361,7 +1361,7 @@ export function App(): JSX.Element {
         setStartup(overviewResp.startup);
         setTraces(sorted);
         setSessionRenderTraces(sorted);
-        setSelectedId((prev) => prev || sorted[0]?.id || "");
+        setSelectedId((prev) => prev || pickPreferredDefaultTraceId(sorted));
         setStatus(`Loaded ${sorted.length} traces`);
       } catch (error) {
         setStatus(`Failed: ${String(error)}`);
@@ -1585,7 +1585,7 @@ export function App(): JSX.Element {
         if (nextTraces.length > 0) {
           setTraces(nextTraces);
           setSessionRenderTraces(nextTraces);
-          setSelectedId((prev) => prev || nextTraces[0]?.id || "");
+          setSelectedId((prev) => prev || pickPreferredDefaultTraceId(nextTraces));
         }
         if (data.payload?.overview) setOverview(data.payload.overview);
         if (data.payload?.startup) setStartup(data.payload.startup);
@@ -2918,7 +2918,20 @@ export function App(): JSX.Element {
           </div>
           {inspectorRefreshError && <p className="inspector-refresh-error" role="alert">{inspectorRefreshError}</p>}
           <div className="inspector-explorer-panes">
-            <TraceTree key={selectedId} keyboardNavigation="active" initialExpansion="reveal_selected" headerActions={<button type="button" className="trace-tree-refresh" aria-label="Refresh events" title={inspectorRefreshing ? "Refreshing events…" : "Refresh events"} aria-busy={inspectorRefreshing} disabled={inspectorRefreshing} onClick={() => void refreshInspector()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.6-1L20 9M4 15l2.3 3A7 7 0 0 0 17.9 17" /></svg></button>} events={inspectorVisibleEvents} measurements={inspectorMeasurements} selectedEventId={inspectorStep.event.eventId} onSelectEvent={jumpToEvent} />
+            <TraceTree
+              key={selectedId}
+              keyboardNavigation="active"
+              initialExpansion="reveal_selected"
+              parentTrace={selectedParentTrace}
+              rootMasterTrace={selectedRootMasterTrace}
+              subagents={selectedDirectSubagents}
+              onSelectTrace={setSelectedId}
+              headerActions={<button type="button" className="trace-tree-refresh" aria-label="Refresh events" title={inspectorRefreshing ? "Refreshing events…" : "Refresh events"} aria-busy={inspectorRefreshing} disabled={inspectorRefreshing} onClick={() => void refreshInspector()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.6-1L20 9M4 15l2.3 3A7 7 0 0 0 17.9 17" /></svg></button>}
+              events={inspectorVisibleEvents}
+              measurements={inspectorMeasurements}
+              selectedEventId={inspectorStep.event.eventId}
+              onSelectEvent={jumpToEvent}
+            />
             <InspectorStep key={inspectorStep.event.eventId} group={inspectorStep} details={expandedEventById} loading={[inspectorStep.event, inspectorStep.call, inspectorStep.result].some(item => item && loadingExpandedEventIds.has(item.eventId))} error={[inspectorStep.event, inspectorStep.call, inspectorStep.result].map(item => item ? expandedEventErrorById[item.eventId] : "").filter(Boolean).join(" · ")} measurement={inspectorMeasurements.get(inspectorStep.event.eventId)} groupMeasurement={inspectorGroupMeasurement?.measurement} usageScope={inspectorGroupMeasurement?.scope ?? "group"} groupUsage={inspectorGroupMeasurement?.usage} />
           </div>
         </section> : (

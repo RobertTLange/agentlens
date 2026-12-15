@@ -5678,7 +5678,7 @@ describe("App sessions list live motion", () => {
 
     const searchBox = view.getByRole("textbox", { name: "Search sessions" });
     fireEvent.change(searchBox, { target: { value: "cache invalidation" } });
-    await waitFor(() => expect(document.querySelector('[data-trace-id="trace-c"]')).toBeTruthy());
+    await waitFor(() => expect(document.querySelector('[data-trace-id="trace-a"]')).toBeTruthy());
   });
 
   it("cross-links spawned subagents inside TraceTree and provides parent master breadcrumb navigation", async () => {

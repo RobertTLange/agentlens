@@ -4843,7 +4843,7 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 .inspector-refresh-error { margin: 0; padding: 10px 16px; color: var(--danger, #dc2626); font-size: 0.8rem; }
 .inspector-session-summary button:disabled { opacity: 0.6; cursor: wait; }
 
-.trace-tree-head-actions { display: flex; align-items: center; gap: 8px; }
+.trace-tree-head-actions { display: flex; align-items: center; gap: 6px; min-width: 0; flex-shrink: 1; }
 .trace-tree-refresh { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); cursor: pointer; }
 .trace-tree-refresh svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .trace-tree-refresh:hover { color: var(--ink); }
@@ -5477,6 +5477,9 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 .trace-tree-header-pill {
   height: 30px;
   padding: 0 9px;
+  max-width: 124px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   display: inline-flex;
   align-items: center;
   gap: 5px;
