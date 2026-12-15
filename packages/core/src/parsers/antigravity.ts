@@ -123,8 +123,8 @@ export class AntigravityParser implements TraceParser {
     const sessionId = sessionIdFromPath(file.path);
     const events: ParseOutput["events"] = [];
     let eventIndex = 1;
-    const toolTypeByCallId = new Map<string, string>();
-    const pendingToolCallIdsByType = new Map<string, string[]>();
+    const toolInfoByCallId = new Map<string, { name: string; type: string }>();
+    const pendingToolCalls: Array<{ id: string; name: string; type: string }> = [];
 
     const pushEvent = (seed: Omit<Parameters<typeof makeEvent>[0], "traceId" | "index" | "sessionId">): void => {
       events.push(
@@ -188,11 +188,9 @@ export class AntigravityParser implements TraceParser {
         const toolCallId = asString(toolCall.id || toolCall.call_id || toolCall.tool_call_id) || `${rowId || rowOffset}:tool:${toolIdx}`;
         const toolType = normalizeToolType(toolName);
         const toolArgsText = fullText(toolCall.arguments || toolCall.args || toolCall.input || toolCall.params);
-        if (toolCallId && toolType) {
-          toolTypeByCallId.set(toolCallId, toolType);
-          const pending = pendingToolCallIdsByType.get(toolType) ?? [];
-          pending.push(toolCallId);
-          pendingToolCallIdsByType.set(toolType, pending);
+        if (toolCallId) {
+          toolInfoByCallId.set(toolCallId, { name: toolName, type: toolType });
+          pendingToolCalls.push({ id: toolCallId, name: toolName, type: toolType });
         }
         const preview = normalizePreview(toolArgsText ? `${toolName}: ${toolArgsText}` : `tool ${toolName}`);
         pushEvent({
@@ -219,11 +217,36 @@ export class AntigravityParser implements TraceParser {
 
       if (isToolResultRow(type, row.value)) {
         const explicitToolCallId = asString(row.value.tool_call_id || row.value.toolCallId || row.value.call_id || row.value.tool_use_id);
-        const toolName = asString(row.value.tool_name || row.value.toolName) || type;
-        const toolType = normalizeToolType(toolName) || (explicitToolCallId ? toolTypeByCallId.get(explicitToolCallId) : "") || "";
-        const pendingToolCallIds = toolType ? (pendingToolCallIdsByType.get(toolType) ?? []) : [];
-        const inferredToolCallId = explicitToolCallId || pendingToolCallIds.shift() || asString(row.value.id || row.value.step_index);
-        const toolCallId = inferredToolCallId;
+        const explicitToolName = asString(row.value.tool_name || row.value.toolName);
+        const rawToolName = explicitToolName || type;
+        const rawToolType = normalizeToolType(rawToolName);
+        let matchedCall: { id: string; name: string; type: string } | undefined;
+
+        if (explicitToolCallId) {
+          const matchIdx = pendingToolCalls.findIndex((entry) => entry.id === explicitToolCallId);
+          if (matchIdx >= 0) {
+            matchedCall = pendingToolCalls.splice(matchIdx, 1)[0];
+          } else {
+            const info = toolInfoByCallId.get(explicitToolCallId);
+            if (info) matchedCall = { id: explicitToolCallId, ...info };
+          }
+        } else if (rawToolType && rawToolType !== "generic") {
+          const matchIdx = pendingToolCalls.findIndex((entry) => entry.type === rawToolType);
+          matchedCall = matchIdx >= 0 ? pendingToolCalls.splice(matchIdx, 1)[0] : pendingToolCalls.shift();
+        } else {
+          matchedCall = pendingToolCalls.shift();
+        }
+
+        const toolCallId = explicitToolCallId || matchedCall?.id || asString(row.value.id || row.value.step_index);
+        const toolName =
+          explicitToolName ||
+          (type !== "GENERIC" ? type : "") ||
+          matchedCall?.name ||
+          rawToolName;
+        const toolType =
+          (rawToolType && rawToolType !== "generic" ? rawToolType : "") ||
+          matchedCall?.type ||
+          rawToolType;
         const toolResultText = contentText || status || type;
         pushEvent({
           offset: rowOffset + 500,

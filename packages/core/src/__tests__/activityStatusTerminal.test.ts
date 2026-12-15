@@ -554,4 +554,50 @@ describe("terminal trace activity status", () => {
     expect(summary.activityStatus).toBe("running");
     expect(summary.activityReason).toBe("pending_model_response_fresh");
   });
+
+  it("marks Antigravity idle immediately after final PLANNER_RESPONSE when GENERIC tool results pair cleanly", async () => {
+    const nowMs = Date.now();
+    const summary = await loadSummaryForAgentLog({
+      agent: "antigravity",
+      relativePath: ".gemini/antigravity-cli/brain/agy-term-1/.system_generated/logs/transcript.jsonl",
+      fileContents: [
+        JSON.stringify({
+          step_index: 1,
+          source: "USER_EXPLICIT",
+          type: "USER_INPUT",
+          status: "DONE",
+          created_at: new Date(nowMs - 5_000).toISOString(),
+          content: "<USER_REQUEST>\nRun tests\n</USER_REQUEST>",
+        }),
+        JSON.stringify({
+          step_index: 2,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          created_at: new Date(nowMs - 4_000).toISOString(),
+          tool_calls: [{ name: "run_command", args: { CommandLine: "npm test" } }],
+        }),
+        JSON.stringify({
+          step_index: 3,
+          source: "MODEL",
+          type: "GENERIC",
+          status: "DONE",
+          created_at: new Date(nowMs - 2_000).toISOString(),
+          content: "Command exited with code 0.",
+        }),
+        JSON.stringify({
+          step_index: 4,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          created_at: new Date(nowMs - 1_000).toISOString(),
+          content: "All tests passed.",
+        }),
+      ].join("\n"),
+    });
+
+    expect(summary.unmatchedToolUses).toBe(0);
+    expect(summary.activityStatus).toBe("idle");
+    expect(summary.activityReason).toBe("terminal_done");
+  });
 });

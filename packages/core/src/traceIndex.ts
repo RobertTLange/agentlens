@@ -493,6 +493,15 @@ function isTerminalDoneEvent(event: NormalizedEvent): boolean {
   if (hasFinalAnswerMarker(event)) return true;
   if (
     event.eventKind === "assistant" &&
+    eventRawType === "planner response" &&
+    event.textBlocks.length > 0 &&
+    normalizeMarkerText(raw.status) === "done" &&
+    (!Array.isArray(raw.tool_calls) || raw.tool_calls.length === 0)
+  ) {
+    return true;
+  }
+  if (
+    event.eventKind === "assistant" &&
     (rawType === "gemini" ||
       rawType === "model" ||
       rawType === "cursor jsonl assistant" ||
@@ -2204,32 +2213,71 @@ export class TraceIndex extends EventEmitter {
     }
 
     const priorToolByCallId = new Map<string, { toolName: string; toolType: string }>();
+    const priorResultCallIds = new Set<string>();
     for (const prior of current.cachedRawEvents) {
-      if (prior.eventKind !== "tool_use") continue;
       const callId = prior.toolCallId || prior.toolUseId;
-      if (!callId || (!prior.toolName && !prior.toolType)) continue;
-      priorToolByCallId.set(callId, { toolName: prior.toolName, toolType: prior.toolType });
+      if (!callId) continue;
+      if (prior.eventKind === "tool_use") {
+        priorToolByCallId.set(callId, { toolName: prior.toolName, toolType: prior.toolType });
+      } else if (prior.eventKind === "tool_result") {
+        priorResultCallIds.add(callId);
+      }
+    }
+    const pendingPriorTools: Array<{ id: string; toolName: string; toolType: string }> = [];
+    for (const [id, info] of priorToolByCallId.entries()) {
+      if (!priorResultCallIds.has(id)) {
+        pendingPriorTools.push({ id, ...info });
+      }
     }
     const baseIndex = current.summary.eventCount;
     const baseOffset = Math.max(0, cursor.parsedSizeBytes - byteLengthUtf8(cursor.pendingText));
-    const rebaseEvents = (events: NormalizedEvent[]): NormalizedEvent[] =>
-      events.map((event, idx) => {
+    const rebaseEvents = (events: NormalizedEvent[]): NormalizedEvent[] => {
+      const remainingPriorTools = [...pendingPriorTools];
+      const chunkToolIds = new Set<string>();
+      for (const item of events) {
+        if (item.eventKind === "tool_use") {
+          const id = item.toolCallId || item.toolUseId;
+          if (id) chunkToolIds.add(id);
+        }
+      }
+      return events.map((event, idx) => {
         const nextIndex = baseIndex + idx + 1;
         const nextOffset = baseOffset + event.offset;
+        let toolUseId = event.toolUseId;
+        let toolCallId = event.toolCallId;
         let toolName = event.toolName;
         let toolType = event.toolType;
         let tocLabel = event.tocLabel;
         let searchText = event.searchText;
-        if (event.eventKind === "tool_result" && (!toolName || !toolType)) {
-          const callId = event.toolCallId || event.toolUseId;
-          const prior = callId ? priorToolByCallId.get(callId) : undefined;
+        if (event.eventKind === "tool_result") {
+          const callId = toolCallId || toolUseId;
+          let prior = callId ? priorToolByCallId.get(callId) : undefined;
+          if (
+            !prior &&
+            (!callId || !chunkToolIds.has(callId)) &&
+            current.summary.agent === "antigravity" &&
+            remainingPriorTools.length > 0
+          ) {
+            const matchIdx =
+              toolType && toolType !== "generic"
+                ? remainingPriorTools.findIndex((entry) => entry.toolType === toolType)
+                : 0;
+            const matched = matchIdx >= 0 ? remainingPriorTools.splice(matchIdx, 1)[0] : remainingPriorTools.shift();
+            if (matched) {
+              toolUseId = matched.id;
+              toolCallId = matched.id;
+              prior = { toolName: matched.toolName, toolType: matched.toolType };
+            }
+          }
           if (prior) {
-            if (!toolName && prior.toolName) {
+            if ((!toolName || toolName === "GENERIC") && prior.toolName) {
               toolName = prior.toolName;
-              if (tocLabel === "Result: tool") tocLabel = `Result: ${toolName}`;
+              if (tocLabel === "Result: tool" || tocLabel === "Result: GENERIC") {
+                tocLabel = `Result: ${toolName}`;
+              }
               searchText = `${searchText}\n${toolName.toLowerCase()}`;
             }
-            if (!toolType && prior.toolType) {
+            if ((!toolType || toolType === "generic") && prior.toolType) {
               toolType = prior.toolType;
               searchText = `${searchText}\n${toolType.toLowerCase()}`;
             }
@@ -2241,12 +2289,15 @@ export class TraceIndex extends EventEmitter {
           offset: nextOffset,
           sessionId: event.sessionId || current.summary.sessionId,
           eventId: `${event.traceId}:${nextIndex}:${nextOffset}`,
+          toolUseId,
+          toolCallId,
           toolName,
           toolType,
           tocLabel,
           searchText,
         };
       });
+    };
 
     const rebasedEvents = rebaseEvents(redactedNewEvents);
     const rebasedRawEvents = rebaseEvents(parsed.events);

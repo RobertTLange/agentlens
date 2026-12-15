@@ -278,4 +278,46 @@ describe("AntigravityParser", () => {
     expect(metrics.tokenTotals.totalTokens).toBe(0);
     expect(metrics.modelTokenSharesTop).toEqual([]);
   });
+
+  it("pairs Antigravity GENERIC tool results with preceding tool calls and inherits toolName/toolType", () => {
+    const parser = new AntigravityParser();
+    const text = [
+      JSON.stringify({
+        step_index: 10,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-12-15T20:19:00Z",
+        tool_calls: [
+          { name: "run_command", args: { CommandLine: "npm test" } },
+          { name: "read_file", args: { Path: "/repo/App.tsx" } },
+        ],
+      }),
+      JSON.stringify({
+        step_index: 11,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        created_at: "2026-12-15T20:19:02Z",
+        content: "Command exited with code 0.",
+      }),
+      JSON.stringify({
+        step_index: 12,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        created_at: "2026-12-15T20:19:03Z",
+        content: "Showing lines 1-20",
+      }),
+    ].join("\n");
+
+    const output = parser.parse(makeDiscoveredFile(), text);
+    expect(output.events.map((e) => e.eventKind)).toEqual(["tool_use", "tool_use", "tool_result", "tool_result"]);
+    expect(output.events[2]?.toolUseId).toBe(output.events[0]?.toolUseId);
+    expect(output.events[2]?.toolName).toBe("run_command");
+    expect(output.events[2]?.toolType).toBe("bash");
+    expect(output.events[3]?.toolUseId).toBe(output.events[1]?.toolUseId);
+    expect(output.events[3]?.toolName).toBe("read_file");
+    expect(output.events[3]?.toolType).toBe("read");
+  });
 });
