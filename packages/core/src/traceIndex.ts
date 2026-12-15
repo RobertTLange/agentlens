@@ -38,6 +38,7 @@ import {
   attachSingleEventTokenUsage,
   collectUsageCheckpointEventIds,
   deriveSessionMetrics,
+  type SessionMetrics,
   type SessionUsagePoint,
 } from "./metrics.js";
 import { redactEvents, redactText } from "./redaction.js";
@@ -238,15 +239,19 @@ function buildSessionActivityArtifacts(events: NormalizedEvent[]): SessionActivi
   };
 }
 
+function buildSessionUsageArtifactsFromPoints(
+  eventCount: number,
+  usagePoints: SessionUsagePoint[],
+): SessionUsageArtifacts {
+  return { eventCount, usagePoints };
+}
+
 function buildSessionUsageArtifacts(
   events: NormalizedEvent[],
   agent: AgentKind,
   config: AppConfig,
 ): SessionUsageArtifacts {
-  return {
-    eventCount: events.length,
-    usagePoints: deriveSessionMetrics(events, agent, config).usagePoints,
-  };
+  return buildSessionUsageArtifactsFromPoints(events.length, deriveSessionMetrics(events, agent, config).usagePoints);
 }
 
 function compactActivityArtifacts(artifacts: SessionActivityArtifacts): SessionActivityArtifacts {
@@ -719,6 +724,7 @@ function summarize(
   parseError: string,
   config: AppConfig,
   nowMsValue: number,
+  precomputedMetrics?: SessionMetrics,
 ): TraceSummary {
   const eventKindCounts = emptyEventKindCounts();
   const topToolCounts = new Map<string, number>();
@@ -780,7 +786,7 @@ function summarize(
     scanConfig: config.scan,
   });
   const activityBinsMeta = buildActivityBins(events);
-  const sessionMetrics = deriveSessionMetrics(events, agent, config);
+  const sessionMetrics = precomputedMetrics ?? deriveSessionMetrics(events, agent, config);
   const sessionNaming = inferSessionNaming({
     agent,
     sourceProfile: file.sourceProfile,
@@ -789,6 +795,10 @@ function summarize(
     events,
     ...(file.sakanaHome ? { sakanaHomes: [file.sakanaHome] } : {}),
   });
+  const redactedCwd = sessionNaming.cwd ? redactText(sessionNaming.cwd, config.redaction) : "";
+  const redactedProjectName = sessionNaming.projectName
+    ? redactText(sessionNaming.projectName, config.redaction)
+    : "";
   const redactedTitle = sessionNaming.title ? redactText(sessionNaming.title, config.redaction) : "";
   const redactedLatestPrompt = sessionNaming.latestUserPrompt
     ? redactText(sessionNaming.latestUserPrompt, config.redaction)
@@ -806,8 +816,8 @@ function summarize(
     agent,
     parser,
     sessionId,
-    ...(sessionNaming.cwd ? { cwd: sessionNaming.cwd } : {}),
-    ...(sessionNaming.projectName ? { projectName: sessionNaming.projectName } : {}),
+    ...(redactedCwd ? { cwd: redactedCwd } : {}),
+    ...(redactedProjectName ? { projectName: redactedProjectName } : {}),
     ...(redactedTitle ? { title: redactedTitle } : {}),
     ...(redactedLatestPrompt ? { latestUserPrompt: redactedLatestPrompt } : {}),
     ...(redactedLastAction ? { lastAction: redactedLastAction } : {}),
@@ -2106,6 +2116,7 @@ export class TraceIndex extends EventEmitter {
     this.perf.fullReparseCount += 1;
     try {
       const parsed = await this.parserRegistry.parseFile(file);
+      const sessionMetrics = deriveSessionMetrics(parsed.events, parsed.agent, this.config);
       const summary = summarize(
         file,
         parsed.agent,
@@ -2115,6 +2126,7 @@ export class TraceIndex extends EventEmitter {
         parsed.parseError,
         this.config,
         refreshNowMs,
+        sessionMetrics,
       );
       const redactedEvents = redactEvents(parsed.events, this.config.redaction);
       const activityArtifacts = buildSessionActivityArtifacts(redactedEvents);
@@ -2127,7 +2139,7 @@ export class TraceIndex extends EventEmitter {
         cachedFullEvents: redactedEvents,
         cachedRawEvents: parsed.events,
         activityArtifacts,
-        usageArtifacts: buildSessionUsageArtifacts(parsed.events, parsed.agent, this.config),
+        usageArtifacts: buildSessionUsageArtifactsFromPoints(parsed.events.length, sessionMetrics.usagePoints),
         pinnedMaterializedAtMs: current?.pinnedMaterializedAtMs ?? 0,
       });
       this.cursorById.set(file.id, {
@@ -2304,6 +2316,7 @@ export class TraceIndex extends EventEmitter {
     const mergedEvents = current.cachedFullEvents.concat(rebasedEvents);
     const mergedRawEvents = current.cachedRawEvents.concat(rebasedRawEvents);
     const activityArtifacts = buildSessionActivityArtifacts(mergedEvents);
+    const sessionMetrics = deriveSessionMetrics(mergedRawEvents, current.summary.agent, this.config);
     const mergedSummary = summarize(
       file,
       current.summary.agent,
@@ -2313,6 +2326,7 @@ export class TraceIndex extends EventEmitter {
       "",
       this.config,
       refreshNowMs,
+      sessionMetrics,
     );
     const summary: TraceSummary = {
       ...mergedSummary,
@@ -2327,7 +2341,7 @@ export class TraceIndex extends EventEmitter {
       cachedFullEvents: mergedEvents,
       cachedRawEvents: mergedRawEvents,
       activityArtifacts,
-      usageArtifacts: buildSessionUsageArtifacts(mergedRawEvents, current.summary.agent, this.config),
+      usageArtifacts: buildSessionUsageArtifactsFromPoints(mergedRawEvents.length, sessionMetrics.usagePoints),
       pinnedMaterializedAtMs: current.pinnedMaterializedAtMs,
     });
     this.cursorById.set(file.id, {

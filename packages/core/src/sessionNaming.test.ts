@@ -4,7 +4,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import type { NormalizedEvent } from "@agentlens/contracts";
-import { clearAntigravitySummaryCache, inferSessionNaming, projectNameFromCwd } from "./sessionNaming.js";
+import { clearAntigravitySummaryCache, getAntigravitySummaryCacheSize, inferSessionNaming, projectNameFromCwd } from "./sessionNaming.js";
 
 const tempDirs: string[] = [];
 
@@ -305,5 +305,27 @@ describe("sessionNaming", () => {
   it("formats home directory as tilde in projectNameFromCwd", () => {
     expect(projectNameFromCwd(os.homedir())).toBe("~");
     expect(projectNameFromCwd("file:///Users/rob/Dropbox/projects/agentlens/")).toBe("agentlens");
+  });
+
+  it("bounds the Antigravity summary DB cache size", async () => {
+    clearAntigravitySummaryCache();
+    const baseDir = await makeTempDir();
+    for (let i = 0; i < 20; i += 1) {
+      const agRoot = path.join(baseDir, `ag-${i}`);
+      await mkdir(path.join(agRoot, "brain", `conv-${i}`), { recursive: true });
+      const dbPath = path.join(agRoot, "conversation_summaries.db");
+      const db = new Database(dbPath);
+      db.exec("CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT);");
+      db.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?)").run(`conv-${i}`, `Title ${i}`, "[]");
+      db.close();
+      const naming = inferSessionNaming({
+        agent: "antigravity",
+        path: path.join(agRoot, "brain", `conv-${i}`, "transcript.jsonl"),
+        sessionId: `conv-${i}`,
+        events: [],
+      });
+      expect(naming.title).toBe(`Title ${i}`);
+    }
+    expect(getAntigravitySummaryCacheSize()).toBeLessThanOrEqual(16);
   });
 });

@@ -19,7 +19,7 @@ export interface SessionUsagePoint {
   modelUsage?: ModelCallUsage | null;
 }
 
-interface SessionMetrics {
+export interface SessionMetrics {
   tokenTotals: TokenTotals;
   modelTokenSharesTop: ModelTokenShare[];
   modelTokenSharesEstimated: boolean;
@@ -146,6 +146,20 @@ function codexBillableInputTokens(record: Record<string, unknown>): number {
   const inputTokens = toNumber(record.input_tokens);
   const cachedReadTokens = toNumber(record.cached_input_tokens);
   return codexInputIncludesCached(record) ? Math.max(0, inputTokens - cachedReadTokens) : inputTokens;
+}
+
+function codexOutputTokens(record: Record<string, unknown>): number {
+  const outputTokens = toNumber(record.output_tokens);
+  const reasoningOutputTokens = toNumber(record.reasoning_output_tokens);
+  if (reasoningOutputTokens <= 0) return outputTokens;
+  const totalTokens = toNumber(record.total_tokens);
+  if (totalTokens > 0) {
+    const promptTokens = codexPromptTokens(record);
+    if (promptTokens + outputTokens >= totalTokens && promptTokens + outputTokens + reasoningOutputTokens > totalTokens) {
+      return outputTokens;
+    }
+  }
+  return outputTokens + reasoningOutputTokens;
 }
 
 function tokenTotalsFromOpenCodeTokensRecord(record: Record<string, unknown>): TokenTotals {
@@ -408,7 +422,7 @@ function deriveCodexMetrics(events: NormalizedEvent[], config: AppConfig): Sessi
     previousCallUsage = totalUsage;
     const markCallUsage = (point: SessionUsagePoint): SessionUsagePoint => ({ ...point, modelUsage: repeatedUsage || !callUsage ? null : {
       agent: "codex", model: currentModel || "<unknown>", inputTokens: codexPromptTokens(callUsage),
-      cachedInputTokens: toNumber(callUsage.cached_input_tokens), outputTokens: toNumber(callUsage.output_tokens),
+      cachedInputTokens: toNumber(callUsage.cached_input_tokens), outputTokens: codexOutputTokens(callUsage),
       totalTokens: tokenTotalsFromCodexUsageRecord(callUsage).totalTokens,
       costUsd: Object.keys(lastUsage).length && point.costKnown ? point.costUsd : null,
     } });

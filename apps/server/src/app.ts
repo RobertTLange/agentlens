@@ -2695,7 +2695,7 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
     const includeUsage = parseTraceIncludeMeta(query.include_usage);
 
     try {
-      const resolvedId = traceIndex.resolveId(params.id);
+      const resolvedId = await resolveTraceIdHydrating(params.id);
       const event = traceIndex.getTraceEvent(resolvedId, params.eventId, {
         ...(includeMeta === undefined ? {} : { includeMeta }),
         ...(includeUsage === undefined ? {} : { includeUsage }),
