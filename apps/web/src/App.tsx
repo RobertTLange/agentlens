@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import type {
   ActivityHeatmapMetric,
+  AgentKind,
   EventKind,
   IndexStartupStatus,
   LiveBatchEnvelope,
@@ -442,6 +443,8 @@ export function App(): JSX.Element {
   const [selectedHeatmapMetric, setSelectedHeatmapMetric] = useState<ActivityHeatmapMetric | null>(null);
   const [selectedHeatmapColor, setSelectedHeatmapColor] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [sessionStatusFilter, setSessionStatusFilter] = useState<"all" | "running" | "waiting_input" | "errors">("all");
+  const [sessionAgentFilter, setSessionAgentFilter] = useState<AgentKind | "">("");
   const [showOlderTraces, setShowOlderTraces] = useState(false);
   const [olderTraceRenderLimit, setOlderTraceRenderLimit] = useState(OLDER_TRACE_PAGE_SIZE);
   const [visibleEventKinds, setVisibleEventKinds] = useState<Set<EventKind>>(() => createDefaultVisibleEventKinds());
@@ -539,24 +542,41 @@ export function App(): JSX.Element {
     };
   }, []);
 
-  const filteredTraces = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const base = sortTraces(traces);
-    if (!q) return base;
-    return base.filter((trace) => {
+  const sessionErrorCount = useMemo(
+    () => traces.reduce((count, trace) => count + (trace.errorCount > 0 ? 1 : 0), 0),
+    [traces],
+  );
+  const availableSessionAgents = useMemo(() => {
+    const counts = new Map<AgentKind, number>();
+    for (const trace of traces) {
+      counts.set(trace.agent, (counts.get(trace.agent) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+      .map(([agent, count]) => ({ agent, count }));
+  }, [traces]);
+  const matchesSessionFilters = useCallback(
+    (trace: TraceSummary): boolean => {
+      if (sessionStatusFilter === "running" && trace.activityStatus !== "running") return false;
+      if (sessionStatusFilter === "waiting_input" && trace.activityStatus !== "waiting_input") return false;
+      if (sessionStatusFilter === "errors" && trace.errorCount <= 0) return false;
+      if (sessionAgentFilter && trace.agent !== sessionAgentFilter) return false;
+      const q = query.trim().toLowerCase();
+      if (!q) return true;
       const search = `${trace.path}\n${trace.agent}\n${trace.sessionId}\n${trace.id}`.toLowerCase();
       return search.includes(q);
-    });
-  }, [traces, query]);
-  const filteredSessionRenderTraces = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const base = sortTraces(sessionRenderTraces);
-    if (!q) return base;
-    return base.filter((trace) => {
-      const search = `${trace.path}\n${trace.agent}\n${trace.sessionId}\n${trace.id}`.toLowerCase();
-      return search.includes(q);
-    });
-  }, [query, sessionRenderTraces]);
+    },
+    [query, sessionAgentFilter, sessionStatusFilter],
+  );
+  const hasActiveSessionFilter = Boolean(query.trim() || sessionStatusFilter !== "all" || sessionAgentFilter);
+  const filteredTraces = useMemo(
+    () => sortTraces(traces).filter(matchesSessionFilters),
+    [traces, matchesSessionFilters],
+  );
+  const filteredSessionRenderTraces = useMemo(
+    () => sortTraces(sessionRenderTraces).filter(matchesSessionFilters),
+    [sessionRenderTraces, matchesSessionFilters],
+  );
   const primaryTraces = useMemo(
     () => filteredSessionRenderTraces.slice(0, PRIMARY_RECENT_SESSION_COUNT),
     [filteredSessionRenderTraces],
@@ -2436,6 +2456,51 @@ export function App(): JSX.Element {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
+            {traces.length > 0 && (
+              <div className="session-filter-pills" role="group" aria-label="Filter sessions by status or agent">
+                {([
+                  { id: "running" as const, label: "Running", count: sessionStatusCounts.running },
+                  { id: "waiting_input" as const, label: "Waiting", count: sessionStatusCounts.waiting_input },
+                  { id: "errors" as const, label: "Errors", count: sessionErrorCount },
+                ]).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`session-filter-pill status-${item.id} ${sessionStatusFilter === item.id ? "active" : ""}`}
+                    aria-pressed={sessionStatusFilter === item.id}
+                    onClick={() => setSessionStatusFilter((current) => (current === item.id ? "all" : item.id))}
+                  >
+                    <span>{item.label}</span>
+                    {item.count > 0 && <span className="session-filter-count mono">{item.count}</span>}
+                  </button>
+                ))}
+                {availableSessionAgents.length > 1 && availableSessionAgents.map(({ agent, count }) => (
+                  <button
+                    key={agent}
+                    type="button"
+                    className={`session-filter-pill agent-pill ${sessionAgentFilter === agent ? "active" : ""}`}
+                    aria-pressed={sessionAgentFilter === agent}
+                    onClick={() => setSessionAgentFilter((current) => (current === agent ? "" : agent))}
+                  >
+                    <span className="session-filter-dot" style={{ backgroundColor: `var(--agent-border-${agent})` }} aria-hidden="true" />
+                    <span>{agent}</span>
+                    <span className="session-filter-count mono">{count}</span>
+                  </button>
+                ))}
+                {(sessionStatusFilter !== "all" || sessionAgentFilter !== "") && (
+                  <button
+                    type="button"
+                    className="session-filter-pill session-filter-clear"
+                    onClick={() => {
+                      setSessionStatusFilter("all");
+                      setSessionAgentFilter("");
+                    }}
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="list-scroll">
             {primaryTraces.map((trace) => renderTraceRow(trace))}
@@ -2465,9 +2530,21 @@ export function App(): JSX.Element {
             )}
             {filteredTraces.length === 0 && (
               <div className="empty workspace-empty">
-                <strong>{query.trim() ? "No matching sessions" : status.startsWith("Loading") ? "Loading your sessions…" : "No sessions yet"}</strong>
-                <p>{query.trim() ? "Try a different agent, session ID, or path." : "Start an agent session in a configured source directory. New sessions appear here automatically."}</p>
-                {query.trim() && <button type="button" className="load-more" onClick={() => setQuery("")}>Clear search</button>}
+                <strong>{hasActiveSessionFilter ? "No matching sessions" : status.startsWith("Loading") ? "Loading your sessions…" : "No sessions yet"}</strong>
+                <p>{hasActiveSessionFilter ? "Try a different agent, status, session ID, or path." : "Start an agent session in a configured source directory. New sessions appear here automatically."}</p>
+                {hasActiveSessionFilter && (
+                  <button
+                    type="button"
+                    className="load-more"
+                    onClick={() => {
+                      setQuery("");
+                      setSessionStatusFilter("all");
+                      setSessionAgentFilter("");
+                    }}
+                  >
+                    Clear search
+                  </button>
+                )}
               </div>
             )}
           </div>
