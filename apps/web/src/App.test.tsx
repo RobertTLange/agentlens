@@ -5680,4 +5680,60 @@ describe("App sessions list live motion", () => {
     fireEvent.change(searchBox, { target: { value: "cache invalidation" } });
     await waitFor(() => expect(document.querySelector('[data-trace-id="trace-c"]')).toBeTruthy());
   });
+
+  it("cross-links spawned subagents inside TraceTree and provides parent master breadcrumb navigation", async () => {
+    tracesById["trace-c"] = {
+      ...tracesById["trace-c"]!,
+      id: "trace-c",
+      sessionId: "sess-master-2",
+      title: "Master build audit",
+      lastEventTs: 60_000,
+    };
+    tracesById["trace-a"] = {
+      ...tracesById["trace-a"]!,
+      id: "trace-a",
+      sessionId: "sess-master-2",
+      parentTraceId: "trace-c",
+      parentSessionId: "sess-master-2",
+      parentToolUseId: "toolu_spawn_explore",
+      subagentRole: "Explore",
+      title: "Scan config files",
+      costEstimateUsd: 0.08,
+      lastEventTs: 58_000,
+    };
+    const userEv = { ...makeEvent("m-u1", {}), index: 1, eventKind: "user" as const, preview: "Audit repo" };
+    const spawnEv = {
+      ...makeEvent("m-spawn1", {}),
+      index: 2,
+      eventKind: "tool_use" as const,
+      toolUseId: "toolu_spawn_explore",
+      toolCallId: "toolu_spawn_explore",
+      toolName: "Agent",
+      toolType: "agent",
+      preview: "Agent: Scan config files",
+    };
+    tracePagesById["trace-c"] = makeTracePageWithEvents(tracesById["trace-c"]!, [userEv, spawnEv]);
+    tracePagesById["trace-a"] = makeTracePageWithEvents(tracesById["trace-a"]!, [
+      { ...makeEvent("sub-u1", {}), index: 1, eventKind: "user" as const, preview: "Check config" },
+    ]);
+
+    const view = render(<App />);
+    await waitFor(() => expect(document.querySelector(".trace-tree-subagents-bar")).toBeTruthy());
+    expect(document.querySelector(".trace-tree-subagents-bar")?.textContent).toContain("Subagents (1)");
+    expect(document.querySelector(".trace-tree-subagents-bar")?.textContent).toContain("Explore");
+
+    // Expand turn #1 to reveal the spawning tool_use row with its inline linked subagent button
+    fireEvent.click(view.getByRole("button", { name: "Expand branch #1" }));
+    const inlineLink = view.getByRole("button", { name: "Open subagent Explore: Scan config files" });
+    expect(inlineLink).toBeTruthy();
+
+    // Clicking the inline subagent link switches into the subagent and renders the Master breadcrumb
+    fireEvent.click(inlineLink);
+    await waitFor(() => expect(document.querySelector(".trace-tree-parent-breadcrumb")).toBeTruthy());
+    expect(document.querySelector(".trace-tree-parent-breadcrumb")?.textContent).toContain("Master: Master build audit");
+
+    // Clicking the Master breadcrumb navigates back to the master session
+    fireEvent.click(document.querySelector<HTMLButtonElement>(".trace-tree-parent-link")!);
+    await waitFor(() => expect(document.querySelector(".trace-tree-subagents-bar")).toBeTruthy());
+  });
 });

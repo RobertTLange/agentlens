@@ -2,11 +2,21 @@ import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type Re
 import type { EventKind, NormalizedEvent, TraceSummary } from "@agentlens/contracts";
 import { extractErrorSnippet, extractReadableSnippet, extractToolArgSnippet, summarizeLoopWork, summarizeTurnOutcome, type LoopWorkSummary } from "./event-preview.js";
 import { buildAgentLoopTree, traceTreeMeasurements, type TraceTreeMeasurement, type TraceTreeNode } from "./trace-tree-model.js";
+import { matchSubagentsToParentEvents } from "./subagent-tree.js";
+import {
+  TraceTreeInlineSubagentLinks,
+  TraceTreeParentBreadcrumb,
+  TraceTreeSubagentsBar,
+} from "./TraceTreeSubagentLinks.js";
 import { formatCompactNumber, formatUsd, formatUsdCompact, type TimelineSortDirection } from "./view-model.js";
 
 interface TraceTreeProps {
   headerActions?: ReactNode;
   sessionSummary?: TraceSummary | null;
+  parentTrace?: TraceSummary | null | undefined;
+  rootMasterTrace?: TraceSummary | null | undefined;
+  subagents?: TraceSummary[] | undefined;
+  onSelectTrace?: ((traceId: string) => void) | undefined;
   keyboardNavigation?: "active" | "off";
   initialExpansion?: "collapsed" | "reveal_selected";
   events: NormalizedEvent[];
@@ -126,6 +136,10 @@ function filterTreeIteratively(
 function TraceTreeComponent({
   headerActions,
   sessionSummary,
+  parentTrace,
+  rootMasterTrace,
+  subagents,
+  onSelectTrace,
   keyboardNavigation = "off",
   initialExpansion = "collapsed",
   events,
@@ -138,6 +152,10 @@ function TraceTreeComponent({
   const tree = useMemo(() => buildAgentLoopTree(events), [events]);
   const loopSummaries = useMemo(() => collectLoopSummaries(tree), [tree]);
   const turnOutcomes = useMemo(() => collectTurnOutcomes(tree), [tree]);
+  const linkedSubagentsByEventId = useMemo(
+    () => (subagents && subagents.length > 0 ? matchSubagentsToParentEvents(events, subagents).byParentEventId : new Map<string, TraceSummary[]>()),
+    [events, subagents],
+  );
   const roots = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (!term) return tree;
@@ -373,6 +391,16 @@ function TraceTreeComponent({
             </div>
           );
         })()}
+        {parentTrace && onSelectTrace && (
+          <TraceTreeParentBreadcrumb
+            parentTrace={parentTrace}
+            rootMasterTrace={rootMasterTrace}
+            onSelectTrace={onSelectTrace}
+          />
+        )}
+        {subagents && subagents.length > 0 && onSelectTrace && (
+          <TraceTreeSubagentsBar subagents={subagents} onSelectTrace={onSelectTrace} />
+        )}
       </div>
       <div className="trace-tree-scroll" ref={scrollRef}>
         <ul className="trace-tree-list">
@@ -405,8 +433,9 @@ function TraceTreeComponent({
                   ? Math.min(1, Math.max(0.04, measurement.durationSeconds / loopHotspotScale.maxDuration))
                   : null
               : null;
+            const linkedSubagents = linkedSubagentsByEventId.get(event.eventId);
             return (
-            <li key={event.eventId} data-tree-event-id={event.eventId} className={`trace-tree-row ${depth > 0 ? "nested" : ""} ${event.eventId === selectedEventId ? "active" : ""} ${event.hasError ? "has-error" : ""}`} style={{ marginLeft: `${Math.min(depth, 8) * 16}px`, "--tree-indent": `${Math.min(depth, 8) * 16}px` } as CSSProperties}>
+            <li key={event.eventId} data-tree-event-id={event.eventId} className={`trace-tree-row ${depth > 0 ? "nested" : ""} ${event.eventId === selectedEventId ? "active" : ""} ${event.hasError ? "has-error" : ""}${linkedSubagents?.length ? " has-linked-subagents" : ""}`} style={{ marginLeft: `${Math.min(depth, 8) * 16}px`, "--tree-indent": `${Math.min(depth, 8) * 16}px` } as CSSProperties}>
               {children.length ? (
                 <button type="button" className="trace-tree-toggle" aria-label={`${nodeCollapsed ? "Expand" : "Collapse"} branch #${event.index}`} aria-expanded={!nodeCollapsed} onClick={() => {
                   if (depth === 0 && loopNumber == null) {
@@ -467,6 +496,9 @@ function TraceTreeComponent({
                 </span>
                 {children.length > 0 && <span className="trace-tree-count" aria-label={`${children.length} child events`}>{children.length}</span>}
               </button>
+              {linkedSubagents && linkedSubagents.length > 0 && onSelectTrace && (
+                <TraceTreeInlineSubagentLinks subagents={linkedSubagents} onSelectTrace={onSelectTrace} />
+              )}
             </li>
             );
           })}

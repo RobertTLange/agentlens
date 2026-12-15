@@ -31,6 +31,7 @@ import {
   buildSessionTree,
   collectAncestorIds,
   filterSessionTree,
+  findRootMaster,
   type SessionTreeNode,
   type SubagentRollup,
 } from "./subagent-tree.js";
@@ -785,6 +786,18 @@ export function App(): JSX.Element {
     if (!selectedId) return null;
     return traces.find((trace) => trace.id === selectedId) ?? null;
   }, [selectedId, traces]);
+  const selectedParentTrace = useMemo(
+    () => (selectedId ? fullSessionForest.parentById.get(selectedId) ?? null : null),
+    [fullSessionForest.parentById, selectedId],
+  );
+  const selectedRootMasterTrace = useMemo(
+    () => (selectedId ? findRootMaster(fullSessionForest.byId, selectedId) : null),
+    [fullSessionForest.byId, selectedId],
+  );
+  const selectedDirectSubagents = useMemo(
+    () => (selectedId ? (fullSessionForest.childrenByParentId.get(selectedId) ?? []).map((node) => node.trace) : []),
+    [fullSessionForest.childrenByParentId, selectedId],
+  );
   const selectedAdHocPath = useMemo(() => {
     if (!isAdHocTraceSelection(selectedId)) return "";
     const encodedPath = selectedId.slice(AD_HOC_TRACE_ID_PREFIX.length);
@@ -2732,7 +2745,18 @@ export function App(): JSX.Element {
           )}
         </section>
 
-        <TraceTree key={selectedId} sessionSummary={page?.summary ?? selectedTraceSummary} events={visibleTimelineEvents} measurements={timelineMeasurements} selectedEventId={selectedEventId} onSelectEvent={jumpToEvent} />
+        <TraceTree
+          key={selectedId}
+          sessionSummary={page?.summary ?? selectedTraceSummary}
+          parentTrace={selectedParentTrace}
+          rootMasterTrace={selectedRootMasterTrace}
+          subagents={selectedDirectSubagents}
+          onSelectTrace={setSelectedId}
+          events={visibleTimelineEvents}
+          measurements={timelineMeasurements}
+          selectedEventId={selectedEventId}
+          onSelectEvent={jumpToEvent}
+        />
 
         <section className="panel toc-panel">
           <div className="panel-head toc-head">
