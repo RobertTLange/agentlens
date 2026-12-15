@@ -1353,6 +1353,7 @@ describe("App sessions list live motion", () => {
     expect(document.querySelector(".trace-tree-usage")?.textContent).toContain("Cached 80");
     expect(document.querySelector(".trace-tree-usage")?.textContent).toContain("Output 40");
     expect(document.querySelector(".trace-tree-list")?.textContent).toContain("Loop 1 · Response");
+    expect(document.querySelector(".trace-tree-turn-reply-text")?.textContent).toBe("Response");
     expect(document.querySelector(".trace-tree-list")?.textContent).toContain("140 turn tokens");
     expect(document.querySelector(".trace-tree-list")?.textContent).toContain("$0.0123");
     expect(document.querySelector(".trace-tree-list")?.textContent).not.toContain("text tokens");

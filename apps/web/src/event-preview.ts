@@ -297,6 +297,18 @@ export function summarizeLoopWork(node: TraceTreeNode): LoopWorkSummary {
   };
 }
 
+export function summarizeTurnOutcome(node: TraceTreeNode): string {
+  if (node.event.eventKind !== "user" || node.children.length === 0) return "";
+  const events = collectSubtreeEvents(node);
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (!event || event.eventKind !== "assistant") continue;
+    const snippet = extractReadableSnippet(event, 96);
+    if (snippet) return snippet;
+  }
+  return "";
+}
+
 const GENERIC_TOC_RESULT_PATTERN = /^result:\s*(?:tool|toolu_|call_|fc_)/i;
 
 export function extractTocSnippet(row: TraceTocItem, event?: NormalizedEvent): string {

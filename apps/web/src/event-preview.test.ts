@@ -6,6 +6,7 @@ import {
   extractTocSnippet,
   extractToolArgSnippet,
   summarizeLoopWork,
+  summarizeTurnOutcome,
 } from "./event-preview.js";
 import type { TraceTreeNode } from "./trace-tree-model.js";
 
@@ -209,5 +210,24 @@ describe("event-preview", () => {
         noisyResult,
       ),
     ).toBe("");
+  });
+
+  it("extracts the final assistant reply snippet for a user turn", () => {
+    const turnNode: TraceTreeNode = {
+      event: makeEvent({ eventId: "u-1", index: 1, eventKind: "user", preview: "Fix the sidebar" }),
+      children: [
+        {
+          loopNumber: 1,
+          event: makeEvent({ eventId: "a-1", index: 2, eventKind: "assistant", preview: "Checking sidebar now." }),
+          children: [],
+        },
+        {
+          loopNumber: 2,
+          event: makeEvent({ eventId: "a-2", index: 3, eventKind: "assistant", preview: "Both changes are in and verified." }),
+          children: [],
+        },
+      ],
+    };
+    expect(summarizeTurnOutcome(turnNode)).toBe("Both changes are in and verified.");
   });
 });

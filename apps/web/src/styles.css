@@ -5298,3 +5298,27 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 .sessions-workspace .toc-row.has-error > .toc-snippet {
   color: var(--error);
 }
+
+.trace-tree-turn-reply {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 1px;
+  font-size: 0.71rem;
+  line-height: 1.3;
+  color: var(--secondary-ink);
+}
+
+.trace-tree-turn-reply-arrow {
+  flex: 0 0 auto;
+  color: var(--subtle-ink);
+  font-size: 0.68rem;
+}
+
+.trace-tree-turn-reply-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { EventKind, NormalizedEvent, TraceSummary } from "@agentlens/contracts";
-import { extractErrorSnippet, extractReadableSnippet, extractToolArgSnippet, summarizeLoopWork, type LoopWorkSummary } from "./event-preview.js";
+import { extractErrorSnippet, extractReadableSnippet, extractToolArgSnippet, summarizeLoopWork, summarizeTurnOutcome, type LoopWorkSummary } from "./event-preview.js";
 import { buildAgentLoopTree, traceTreeMeasurements, type TraceTreeMeasurement, type TraceTreeNode } from "./trace-tree-model.js";
 import { formatCompactNumber, formatUsd, formatUsdCompact, type TimelineSortDirection } from "./view-model.js";
 
@@ -45,10 +45,21 @@ function collectLoopSummaries(roots: TraceTreeNode[]): Map<string, LoopWorkSumma
   return summaries;
 }
 
+function collectTurnOutcomes(roots: TraceTreeNode[]): Map<string, string> {
+  const outcomes = new Map<string, string>();
+  for (const root of roots) {
+    if (root.event.eventKind !== "user" || !root.children.length) continue;
+    const reply = summarizeTurnOutcome(root);
+    if (reply) outcomes.set(root.event.eventId, reply);
+  }
+  return outcomes;
+}
+
 function filterTreeIteratively(
   tree: TraceTreeNode[],
   term: string,
   loopSummaries: Map<string, LoopWorkSummary>,
+  turnOutcomes: Map<string, string>,
 ): TraceTreeNode[] {
   const ordered: TraceTreeNode[] = [];
   const stack: TraceTreeNode[] = [...tree];
@@ -69,6 +80,7 @@ function filterTreeIteratively(
       if (kept) keptChildren.push(kept);
     }
     const loopSummary = loopSummaries.get(event.eventId);
+    const turnOutcome = turnOutcomes.get(event.eventId);
     const text = [
       event.preview,
       event.searchText,
@@ -79,6 +91,7 @@ function filterTreeIteratively(
       event.toolResultText,
       event.modelUsage?.model,
       event.modelUsage ? `model call loop ${node.loopNumber ?? ""} ${loopSummary?.headline ?? ""}` : "",
+      turnOutcome ?? "",
       `#${event.index}`,
     ]
       .join(" ")
@@ -106,11 +119,12 @@ export function TraceTree({
   const [query, setQuery] = useState("");
   const tree = useMemo(() => buildAgentLoopTree(events), [events]);
   const loopSummaries = useMemo(() => collectLoopSummaries(tree), [tree]);
+  const turnOutcomes = useMemo(() => collectTurnOutcomes(tree), [tree]);
   const roots = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (!term) return tree;
-    return filterTreeIteratively(tree, term, loopSummaries);
-  }, [tree, query, loopSummaries]);
+    return filterTreeIteratively(tree, term, loopSummaries, turnOutcomes);
+  }, [tree, query, loopSummaries, turnOutcomes]);
   const computedMeasurements = useMemo(
     () => (providedMeasurements ? null : traceTreeMeasurements(buildAgentLoopTree(measurementEvents ?? events))),
     [providedMeasurements, measurementEvents, events],
@@ -306,6 +320,7 @@ export function TraceTree({
             const measurement = measurements.get(event.eventId);
             const usage = event.modelUsage;
             const loopSummary = usage ? loopSummaries.get(event.eventId) : undefined;
+            const turnOutcome = !usage && event.eventKind === "user" ? turnOutcomes.get(event.eventId) : undefined;
             const cacheHitPct = usage && usage.inputTokens > 0 && usage.cachedInputTokens > 0
               ? Math.min(100, (usage.cachedInputTokens / usage.inputTokens) * 100)
               : null;
@@ -358,6 +373,12 @@ export function TraceTree({
                       <span className="trace-tree-arg-snippet mono"> · {readableSnippet}</span>
                     )}
                   </span>
+                  {turnOutcome && (
+                    <span className="trace-tree-turn-reply" title={`Final agent reply: ${turnOutcome}`}>
+                      <span className="trace-tree-turn-reply-arrow" aria-hidden="true">←</span>
+                      <span className="trace-tree-turn-reply-text">{turnOutcome}</span>
+                    </span>
+                  )}
                   <span className="trace-tree-meta">#{event.index} · {usage ? `${usage.model === "<unknown>" ? "Model response" : usage.model}` : event.eventKind}{event.toolType ? ` · ${event.toolType}` : ""}{event.hasError ? " · Error" : ""}</span>
                   {loopSummary && loopSummary.badges.length > 0 && (
                     <span className="trace-tree-loop-badges mono">
