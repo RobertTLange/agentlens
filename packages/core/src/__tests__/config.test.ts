@@ -154,6 +154,22 @@ describe("config", () => {
     ]);
   });
 
+  it("migrates legacy default analysis.skillRoots to include ~/.sakana/skills while preserving custom roots", () => {
+    const migrated = mergeConfig({
+      analysis: {
+        skillRoots: ["~/.codex/skills", "~/.claude/skills"],
+      },
+    });
+    expect(migrated.analysis.skillRoots).toEqual(["~/.codex/skills", "~/.claude/skills", "~/.sakana/skills"]);
+
+    const custom = mergeConfig({
+      analysis: {
+        skillRoots: ["~/custom/skills"],
+      },
+    });
+    expect(custom.analysis.skillRoots).toEqual(["~/custom/skills"]);
+  });
+
   it("keeps unspecified default sources disabled when explicit sources config is provided", () => {
     const config = mergeConfig({
       sources: {

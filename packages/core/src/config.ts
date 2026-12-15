@@ -443,14 +443,21 @@ function mergeRag(input?: PartialAppConfigInput["rag"]): RagConfig {
   };
 }
 
+const LEGACY_DEFAULT_SKILL_ROOTS = new Set(["~/.codex/skills", "~/.claude/skills"]);
+
 function mergeAnalysis(input?: Partial<AnalysisConfig>): AnalysisConfig {
   const defaults = DEFAULT_CONFIG.analysis;
   const rawRoots = Array.isArray(input?.skillRoots) ? input.skillRoots : defaults.skillRoots;
   const skillRoots = rawRoots
     .map((value) => (typeof value === "string" ? value.trim() : ""))
     .filter((value) => value.length > 0);
+  const migratedSkillRoots =
+    skillRoots.length === LEGACY_DEFAULT_SKILL_ROOTS.size &&
+    skillRoots.every((root) => LEGACY_DEFAULT_SKILL_ROOTS.has(root))
+      ? [...skillRoots, "~/.sakana/skills"]
+      : skillRoots;
   return {
-    skillRoots: skillRoots.length > 0 ? skillRoots : defaults.skillRoots,
+    skillRoots: migratedSkillRoots.length > 0 ? migratedSkillRoots : defaults.skillRoots,
     topSessionLimit: Math.max(1, positiveIntOrDefault(input?.topSessionLimit, defaults.topSessionLimit)),
     cachePath: nonEmptyStringOrDefault(input?.cachePath, defaults.cachePath),
   };

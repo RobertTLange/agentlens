@@ -294,6 +294,15 @@ outputPer1MUsd = 6
 reasoningOutputPer1MUsd = 0
 contextWindowTokens = 1000000
 
+[[cost.modelRates]]
+model = "fugu-max-v2.0"
+inputPer1MUsd = 1
+cachedReadPer1MUsd = 0.1
+cachedCreatePer1MUsd = 0
+outputPer1MUsd = 4.5
+reasoningOutputPer1MUsd = 0
+contextWindowTokens = 1000000
+
 [models]
 defaultContextWindowTokens = 200000
 contextWindows = [

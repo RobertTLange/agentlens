@@ -1139,4 +1139,69 @@ process.on("SIGTERM", () => {
       }
     }
   }, 20_000);
+
+  it("supports --agent sakana across summary, sessions list, and analysis commands", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agentlens-cli-sakana-"));
+    const sakanaHome = path.join(root, ".sakana");
+    const sessionsDir = path.join(sakanaHome, "sessions");
+    const skillDir = path.join(sakanaHome, "skills", "clean-code");
+    await mkdir(sessionsDir, { recursive: true });
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(path.join(skillDir, "SKILL.md"), "# clean-code\n", "utf8");
+
+    const sessionId = "1797326612537-cli00001";
+    await writeFile(
+      path.join(sessionsDir, `${sessionId}.jsonl`),
+      [
+        JSON.stringify({ type: "message", ts: 1_797_326_612_537, role: "user", content: "audit code" }),
+        JSON.stringify({
+          type: "message",
+          ts: 1_797_326_612_600,
+          role: "assistant",
+          content: "reading skill",
+          tool_calls: [
+            { id: "c1", type: "function", function: { name: "read_skill", arguments: '{"id":"clean-code"}' } },
+            { id: "c2", type: "function", function: { name: "spawn_sub_agent", arguments: '{"role":"reviewer"}' } },
+          ],
+        }),
+      ].join("\n"),
+      "utf8",
+    );
+
+    const defaults = mergeConfig();
+    const disabledSources = Object.fromEntries(
+      Object.entries(defaults.sources).map(([name, profile]) => [name, { ...profile, enabled: false, roots: [] }]),
+    );
+    const config = mergeConfig({
+      sessionLogDirectories: [{ directory: sakanaHome, logType: "sakana" }],
+      sources: disabledSources,
+      analysis: {
+        skillRoots: [path.join(sakanaHome, "skills")],
+        cachePath: path.join(root, "analysis-cache.json"),
+      },
+    });
+    const configPath = path.join(root, "config.toml");
+    await saveConfig(config, configPath);
+
+    const summaryOut = runCli(["--config", configPath, "summary", "--agent", "sakana", "--json"]);
+    const summaryPayload = JSON.parse(summaryOut) as { traces: number; sessions: number };
+    expect(summaryPayload.traces).toBe(1);
+    expect(summaryPayload.sessions).toBe(1);
+
+    const listOut = runCli(["--config", configPath, "sessions", "list", "--agent", "sakana", "--json"]);
+    const listPayload = JSON.parse(listOut) as Array<{ agent: string; sessionId: string }>;
+    expect(listPayload).toHaveLength(1);
+    expect(listPayload[0]).toMatchObject({ agent: "sakana", sessionId });
+
+    const analysisOut = runCli(["--config", configPath, "analysis", "--agent", "sakana", "--json"]);
+    const analysisPayload = JSON.parse(analysisOut) as {
+      summary: { traceCount: number; supportedTraceCount: number; totalSkillCount: number; subagentSpawnCount: number };
+    };
+    expect(analysisPayload.summary).toMatchObject({
+      traceCount: 1,
+      supportedTraceCount: 1,
+      totalSkillCount: 1,
+      subagentSpawnCount: 1,
+    });
+  }, 20_000);
 });
