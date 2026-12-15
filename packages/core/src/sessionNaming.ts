@@ -84,7 +84,7 @@ function cleanSingleLineTitle(raw: string): string {
     .find((line) => line.length > 0 && !GENERIC_PLACEHOLDER_TITLES.has(line.toLowerCase()));
   if (!firstLine) return "";
   const collapsed = firstLine.replace(/\s+/g, " ").trim();
-  if (!collapsed || GENERIC_PLACEHOLDER_TITLES.has(collapsed.toLowerCase())) return "";
+  if (!collapsed || GENERIC_PLACEHOLDER_TITLES.has(collapsed.toLowerCase()) || !/[A-Za-z0-9\p{L}]/u.test(collapsed)) return "";
   if (collapsed.length <= TITLE_MAX_CHARS) return collapsed;
   return `${collapsed.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…`;
 }
@@ -232,7 +232,7 @@ function projectFallbackFromPath(agent: AgentKind, filePath: string): { cwd: str
   return { cwd: "", projectName: "" };
 }
 
-function nativeTitleFromEvents(events: NormalizedEvent[]): string {
+function nativeTitleFromEvents(agent: AgentKind, events: NormalizedEvent[]): string {
   let latestTitle = "";
   for (const event of events) {
     const raw = asRecord(event.raw);
@@ -246,7 +246,7 @@ function nativeTitleFromEvents(events: NormalizedEvent[]): string {
       const candidate = asString(raw.title || raw.name).trim();
       if (candidate) latestTitle = candidate;
     }
-    if (event.eventKind === "assistant" && Array.isArray(event.textBlocks)) {
+    if (agent === "sakana" && event.eventKind === "assistant" && Array.isArray(event.textBlocks)) {
       for (const block of event.textBlocks) {
         if (!block.includes("pragma[@std/session-title]")) continue;
         SAKANA_TITLE_PRAGMA_PATTERN.lastIndex = 0;
@@ -307,7 +307,7 @@ export function inferSessionNaming(input: {
     projectName = pathFallback.projectName;
   }
 
-  const nativeEventTitle = nativeTitleFromEvents(events);
+  const nativeEventTitle = nativeTitleFromEvents(agent, events);
   const nativeStoreTitle = cleanSingleLineTitle(
     agMeta?.title || sakanaMeta?.name || sakanaMeta?.title || "",
   );

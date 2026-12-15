@@ -185,6 +185,23 @@ describe("sessionNaming", () => {
     expect(naming).toEqual({ title: "Claude command history" });
   });
 
+  it("ignores Sakana title pragmas mentioned in non-Sakana transcripts and punctuation-only titles", () => {
+    const naming = inferSessionNaming({
+      agent: "antigravity",
+      path: "/tmp/ag/brain/conv-1/.system_generated/logs/transcript.jsonl",
+      sessionId: "conv-1",
+      events: [
+        makeEvent({ eventKind: "user", textBlocks: ["Explain session titles"] }),
+        makeEvent({
+          index: 2,
+          eventKind: "assistant",
+          textBlocks: ['Sakana uses <!--pragma[@std/session-title] {"title":"..."}-->'],
+        }),
+      ],
+    });
+    expect(naming.title).toBe("Explain session titles");
+  });
+
   it("formats home directory as tilde in projectNameFromCwd", () => {
     expect(projectNameFromCwd(os.homedir())).toBe("~");
     expect(projectNameFromCwd("file:///Users/rob/Dropbox/projects/agentlens/")).toBe("agentlens");
