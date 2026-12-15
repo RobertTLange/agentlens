@@ -1356,6 +1356,10 @@ describe("App sessions list live motion", () => {
     expect(document.querySelector(".trace-tree-list")?.textContent).toContain("140 turn tokens");
     expect(document.querySelector(".trace-tree-list")?.textContent).toContain("$0.0123");
     expect(document.querySelector(".trace-tree-list")?.textContent).not.toContain("text tokens");
+    expect(view.getByRole("button", { name: "Expand branch #3" }).getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelectorAll(".trace-tree-row")).toHaveLength(2);
+    fireEvent.click(view.getByRole("button", { name: "Expand branch #3" }));
+    expect(document.querySelectorAll(".trace-tree-row")).toHaveLength(3);
     fireEvent.click(view.getByRole("button", { name: "Inspect event #3 system: Model call usage" }));
     expect(document.querySelector<HTMLDialogElement>(".inspector-drawer")?.open).toBe(true);
     expect(document.querySelector(".inspector-step")?.textContent).toContain("Model call");
@@ -1368,6 +1372,55 @@ describe("App sessions list live motion", () => {
       expect((view.getByRole("progressbar", { name: `Share of group ${label}` }) as HTMLProgressElement).value).toBe(100);
     }
     expect(document.querySelectorAll(".inspector-usage-card dt svg[aria-hidden=\"true\"]")).toHaveLength(6);
+  });
+
+  it("collapses top-level loops including the latest loop by default and expands on click", async () => {
+    const loop1Call = {
+      ...makeEvent("orphan-loop-1", {}),
+      index: 1,
+      eventKind: "tool_use" as const,
+      toolName: "Bash",
+      toolCallId: "call-1",
+      toolArgsText: JSON.stringify({ command: "git status" }),
+      modelUsage: {
+        agent: "claude" as const,
+        model: "claude-opus-4-6",
+        inputTokens: 100,
+        cachedInputTokens: 90,
+        outputTokens: 20,
+        totalTokens: 120,
+        costUsd: 0.01,
+      },
+    };
+    const loop1Res = { ...makeEvent("orphan-res-1", {}), index: 2, eventKind: "tool_result" as const, toolCallId: "call-1" };
+    const loop2Call = {
+      ...makeEvent("orphan-loop-2", {}),
+      index: 3,
+      eventKind: "tool_use" as const,
+      toolName: "Edit",
+      toolCallId: "call-2",
+      toolArgsText: JSON.stringify({ file_path: "/repo/TraceTree.tsx" }),
+      modelUsage: {
+        agent: "claude" as const,
+        model: "claude-opus-4-6",
+        inputTokens: 120,
+        cachedInputTokens: 100,
+        outputTokens: 25,
+        totalTokens: 145,
+        costUsd: 0.02,
+      },
+    };
+    const loop2Res = { ...makeEvent("orphan-res-2", {}), index: 4, eventKind: "tool_result" as const, toolCallId: "call-2" };
+    tracePagesById["trace-c"] = makeTracePageWithEvents(tracesById["trace-c"]!, [loop1Call, loop1Res, loop2Call, loop2Res]);
+
+    const view = render(<App />);
+    await waitFor(() => expect(document.querySelectorAll(".trace-tree-row")).toHaveLength(2));
+    expect(view.getByRole("button", { name: "Expand branch #3" }).getAttribute("aria-expanded")).toBe("false");
+    expect(view.getByRole("button", { name: "Expand branch #1" }).getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(view.getByRole("button", { name: "Expand branch #3" }));
+    expect(document.querySelectorAll(".trace-tree-row")).toHaveLength(3);
+    expect(view.getByRole("button", { name: "Collapse branch #3" }).getAttribute("aria-expanded")).toBe("true");
   });
 
   it("collapses all nested branches and expands them again", async () => {

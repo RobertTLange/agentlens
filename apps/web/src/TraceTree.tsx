@@ -128,33 +128,51 @@ export function TraceTree({
     }
     return { maxCost, maxDuration };
   }, [events, measurements]);
+  const hasNonLoopRootGroup = useMemo(
+    () => roots.some((root) => root.loopNumber == null && root.children.length > 0),
+    [roots],
+  );
   const preferredGroup = useMemo(() => {
+    if (!hasNonLoopRootGroup) return null;
     for (const root of roots) {
+      if (root.loopNumber != null || !root.children.length) continue;
       const pending = [root];
       while (pending.length) {
         const node = pending.pop()!;
-        if (node.event.eventId === selectedEventId && root.children.length) return root.event.eventId;
+        if (node.event.eventId === selectedEventId) return root.event.eventId;
         pending.push(...node.children);
       }
     }
-    return [...roots].reverse().find(root => root.children.length)?.event.eventId ?? null;
-  }, [roots, selectedEventId]);
+    return [...roots].reverse().find(root => root.loopNumber == null && root.children.length)?.event.eventId ?? null;
+  }, [hasNonLoopRootGroup, roots, selectedEventId]);
   const [openGroupId, setOpenGroupId] = useState<string | null | undefined>(undefined);
   const openGroup = openGroupId === undefined ? preferredGroup : openGroupId;
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const isCollapsed = (node: TraceTreeNode, depth: number): boolean =>
-    collapsed.has(node.event.eventId) || (depth === 0 && node.children.length > 0 && node.event.eventId !== openGroup);
-  const branchIds = useMemo(() => {
-    const ids: string[] = [];
-    const pending = roots.filter(root => root.event.eventId === (openGroup || preferredGroup));
+  const [branchOverrides, setBranchOverrides] = useState<Map<string, boolean>>(new Map());
+  const hasSearchQuery = query.trim().length > 0;
+  const isCollapsed = (node: TraceTreeNode, depth: number): boolean => {
+    if (!node.children.length) return false;
+    const override = branchOverrides.get(node.event.eventId);
+    if (override !== undefined) return override;
+    if (hasSearchQuery) return false;
+    if (node.loopNumber != null) return true;
+    return depth === 0 && node.event.eventId !== openGroup;
+  };
+  const branchEntries = useMemo(() => {
+    const entries: { node: TraceTreeNode; depth: number }[] = [];
+    const targetRoots = hasNonLoopRootGroup
+      ? roots.filter(root => root.event.eventId === (openGroup || preferredGroup))
+      : roots;
+    const pending = targetRoots.map(node => ({ node, depth: 0 }));
     while (pending.length) {
-      const node = pending.pop()!;
-      if (node.children.length) ids.push(node.event.eventId);
-      pending.push(...node.children);
+      const current = pending.pop()!;
+      if (current.node.children.length) entries.push(current);
+      for (const child of current.node.children) {
+        pending.push({ node: child, depth: current.depth + 1 });
+      }
     }
-    return ids;
-  }, [roots, openGroup, preferredGroup]);
-  const expandAll = !openGroup || branchIds.some(id => collapsed.has(id));
+    return entries;
+  }, [hasNonLoopRootGroup, roots, openGroup, preferredGroup]);
+  const expandAll = (hasNonLoopRootGroup && !openGroup) || branchEntries.some(({ node, depth }) => isCollapsed(node, depth));
   const branchAction = expandAll ? "Expand group" : "Collapse group";
   const [limit, setLimit] = useState(ROW_STEP);
   const [sortDirection, setSortDirection] = useState<TimelineSortDirection>("latest-first");
@@ -174,7 +192,7 @@ export function TraceTree({
       }
     }
     return result;
-  }, [roots, collapsed, limit, sortDirection, openGroup]);
+  }, [roots, branchOverrides, hasSearchQuery, limit, sortDirection, openGroup]);
   const visibleRows = useMemo(() => rows.slice(0, limit), [rows, limit]);
   useEffect(() => {
     if (keyboardNavigation !== "active") return;
@@ -210,9 +228,17 @@ export function TraceTree({
           <h2>Trace tree</h2>
           <div className="trace-tree-head-actions">
             {headerActions}
-            <button type="button" className="sort-toggle sort-icon" title={branchAction} aria-label={branchAction} disabled={!branchIds.length} onClick={() => {
-              setOpenGroupId(expandAll ? openGroup || preferredGroup : null);
-              setCollapsed(expandAll ? new Set() : new Set(branchIds));
+            <button type="button" className="sort-toggle sort-icon" title={branchAction} aria-label={branchAction} disabled={!branchEntries.length} onClick={() => {
+              if (hasNonLoopRootGroup) {
+                setOpenGroupId(expandAll ? openGroup || preferredGroup : null);
+              }
+              setBranchOverrides((previous) => {
+                const next = new Map(previous);
+                for (const { node } of branchEntries) {
+                  next.set(node.event.eventId, !expandAll);
+                }
+                return next;
+              });
               setLimit(expandAll ? Math.min(Math.max(ROW_STEP, events.length), EXPAND_ALL_MAX_ROWS) : ROW_STEP);
               if (!expandAll && scrollRef.current) scrollRef.current.scrollTop = 0;
             }}><svg viewBox="0 0 14 14" aria-hidden="true">{expandAll ? <path strokeWidth="1.25" d="M5.5 5.5 1 1m0 3V1h3m4.5 4.5L13 1m-3 0h3v3M5.5 8.5 1 13m0-3v3h3m4.5-4.5L13 13m-3 0h3v-3" /> : <path fill="currentColor" stroke="none" fillRule="evenodd" clipRule="evenodd" d="M13.4419 0.558058c0.2441 0.244078 0.2441 0.639802 0 0.883882L10.0089 4.875H12.5c0.3452 0 0.625 0.27982 0.625 0.625s-0.2798 0.625 -0.625 0.625h-4c-0.08474 0 -0.16555 -0.01687 -0.23924 -0.04742 -0.07372 -0.0305 -0.14278 -0.07572 -0.2027 -0.13564C7.93602 5.8199 7.875 5.65995 7.875 5.5v-4c0 -0.34518 0.27982 -0.625 0.625 -0.625s0.625 0.27982 0.625 0.625v2.49112L12.5581 0.558058c0.244 -0.244077 0.6398 -0.244077 0.8838 0ZM6.07758 8.26076c-0.03026 -0.07313 -0.075 -0.14168 -0.13421 -0.20127l-0.00143 -0.00143 -0.00143 -0.00143C5.82752 7.94437 5.67186 7.875 5.5 7.875h-4c-0.34518 0 -0.625 0.27982 -0.625 0.625s0.27982 0.625 0.625 0.625h2.49112L0.558058 12.5581c-0.244077 0.244 -0.244077 0.6398 0 0.8838 0.244078 0.2441 0.639802 0.2441 0.883882 0l3.43306 -3.433V12.5c0 0.3452 0.27982 0.625 0.625 0.625s0.625 -0.2798 0.625 -0.625v-4c0 -0.08474 -0.01687 -0.16555 -0.04742 -0.23924Zm3.93132 0.86424H12.5c0.3452 0 0.625 -0.27982 0.625 -0.625s-0.2798 -0.625 -0.625 -0.625h-4c-0.34518 0 -0.625 0.27982 -0.625 0.625v4c0 0.3452 0.27982 0.625 0.625 0.625s0.625 -0.2798 0.625 -0.625v-2.4911l3.4331 3.433c0.244 0.2441 0.6398 0.2441 0.8838 0 0.2441 -0.244 0.2441 -0.6398 0 -0.8838l-3.433 -3.4331ZM0.558058 0.558058c0.244078 -0.244077 0.639802 -0.244077 0.883882 0L4.875 3.99112V1.5c0 -0.34518 0.27982 -0.625 0.625 -0.625s0.625 0.27982 0.625 0.625v4c0 0.08474 -0.01687 0.16555 -0.04742 0.23924 -0.0305 0.07372 -0.07572 0.14278 -0.13564 0.2027 -0.12204 0.12204 -0.28199 0.18306 -0.44194 0.18306h-4c-0.34518 0 -0.625 -0.27982 -0.625 -0.625s0.27982 -0.625 0.625 -0.625h2.49112L0.558058 1.44194c-0.244077 -0.24408 -0.244077 -0.639804 0 -0.883882Z" />}</svg></button>
@@ -225,7 +251,7 @@ export function TraceTree({
         </div>
         <input type="search" className="search trace-tree-search" aria-label="Search trace tree" placeholder="Search traces, tools, or models" value={query} onChange={event => {
           setQuery(event.target.value);
-          setCollapsed(new Set());
+          setBranchOverrides(new Map());
           setOpenGroupId(undefined);
           setLimit(ROW_STEP);
           if (scrollRef.current) scrollRef.current.scrollTop = 0;
@@ -274,7 +300,9 @@ export function TraceTree({
       </div>
       <div className="trace-tree-scroll" ref={scrollRef}>
         <ul className="trace-tree-list">
-          {visibleRows.map(({ node: { event, children, loopNumber }, depth }) => {
+          {visibleRows.map(({ node, depth }) => {
+            const { event, children, loopNumber } = node;
+            const nodeCollapsed = isCollapsed(node, depth);
             const measurement = measurements.get(event.eventId);
             const usage = event.modelUsage;
             const loopSummary = usage ? loopSummaries.get(event.eventId) : undefined;
@@ -303,14 +331,20 @@ export function TraceTree({
             return (
             <li key={event.eventId} data-tree-event-id={event.eventId} className={`trace-tree-row ${depth > 0 ? "nested" : ""} ${event.eventId === selectedEventId ? "active" : ""} ${event.hasError ? "has-error" : ""}`} style={{ paddingLeft: `${Math.min(depth, 8) * 16 + 2}px`, "--tree-indent": `${Math.min(depth, 8) * 16}px` } as CSSProperties}>
               {children.length ? (
-                <button type="button" className="trace-tree-toggle" aria-label={`${(depth === 0 && event.eventId !== openGroup) || collapsed.has(event.eventId) ? "Expand" : "Collapse"} branch #${event.index}`} aria-expanded={!(depth === 0 && event.eventId !== openGroup) && !collapsed.has(event.eventId)} onClick={() => {
-                  if (depth === 0) setOpenGroupId(event.eventId === openGroup && !collapsed.has(event.eventId) ? null : event.eventId);
-                  setCollapsed((previous) => {
-                  const next = new Set(previous);
-                  if (depth === 0) {
-                    next.delete(event.eventId);
-                  } else if (next.has(event.eventId)) next.delete(event.eventId); else next.add(event.eventId);
-                  return next;
+                <button type="button" className="trace-tree-toggle" aria-label={`${nodeCollapsed ? "Expand" : "Collapse"} branch #${event.index}`} aria-expanded={!nodeCollapsed} onClick={() => {
+                  if (depth === 0 && loopNumber == null) {
+                    setOpenGroupId(nodeCollapsed ? event.eventId : null);
+                    setBranchOverrides((previous) => {
+                      const next = new Map(previous);
+                      next.delete(event.eventId);
+                      return next;
+                    });
+                    return;
+                  }
+                  setBranchOverrides((previous) => {
+                    const next = new Map(previous);
+                    next.set(event.eventId, !nodeCollapsed);
+                    return next;
                   });
                 }}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg></button>
               ) : <span className="trace-tree-leaf" aria-hidden="true">·</span>}
