@@ -76,6 +76,7 @@ describe("event-preview", () => {
           cachedInputTokens: 900,
           outputTokens: 100,
           totalTokens: 1100,
+          costUsd: 0.012,
         },
       }),
       children: [
