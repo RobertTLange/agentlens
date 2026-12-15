@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { EventKind, NormalizedEvent, TraceSummary } from "@agentlens/contracts";
 import { buildAgentLoopTree, traceTreeMeasurements, type TraceTreeMeasurement, type TraceTreeNode } from "./trace-tree-model.js";
 import { formatCompactNumber, formatUsd, formatUsdCompact, type TimelineSortDirection } from "./view-model.js";
@@ -6,6 +6,7 @@ import { formatCompactNumber, formatUsd, formatUsdCompact, type TimelineSortDire
 interface TraceTreeProps {
   headerActions?: ReactNode;
   sessionSummary?: TraceSummary | null;
+  keyboardNavigation?: "active" | "off";
   events: NormalizedEvent[];
   measurementEvents?: NormalizedEvent[];
   measurements?: Map<string, TraceTreeMeasurement>;
@@ -124,6 +125,7 @@ function filterTreeIteratively(tree: TraceTreeNode[], term: string): TraceTreeNo
 export function TraceTree({
   headerActions,
   sessionSummary,
+  keyboardNavigation = "off",
   events,
   measurementEvents,
   measurements: providedMeasurements,
@@ -201,6 +203,34 @@ export function TraceTree({
     }
     return result;
   }, [roots, collapsed, limit, sortDirection, openGroup]);
+  const visibleRows = useMemo(() => rows.slice(0, limit), [rows, limit]);
+  useEffect(() => {
+    if (keyboardNavigation !== "active") return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
+        return;
+      }
+      const delta = event.key === "ArrowDown" || event.key === "j" ? 1 : event.key === "ArrowUp" || event.key === "k" ? -1 : 0;
+      if (delta === 0 || visibleRows.length === 0) return;
+      event.preventDefault();
+      const currentIndex = visibleRows.findIndex((row) => row.node.event.eventId === selectedEventId);
+      const nextIndex = currentIndex === -1
+        ? (delta > 0 ? 0 : visibleRows.length - 1)
+        : Math.max(0, Math.min(visibleRows.length - 1, currentIndex + delta));
+      const nextEventId = visibleRows[nextIndex]?.node.event.eventId;
+      if (!nextEventId || nextEventId === selectedEventId) return;
+      onSelectEvent(nextEventId);
+      const container = scrollRef.current;
+      if (container) {
+        const nextRow = container.querySelector<HTMLElement>(`[data-tree-event-id="${CSS.escape ? CSS.escape(nextEventId) : nextEventId.replace(/"/g, '\\"')}"]`);
+        nextRow?.scrollIntoView?.({ block: "nearest" });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [keyboardNavigation, onSelectEvent, selectedEventId, visibleRows]);
   return (
     <section className="panel trace-tree-panel" aria-label="Session trace tree">
       <div className="panel-head trace-tree-head">
@@ -260,7 +290,7 @@ export function TraceTree({
       </div>
       <div className="trace-tree-scroll" ref={scrollRef}>
         <ul className="trace-tree-list">
-          {rows.slice(0, limit).map(({ node: { event, children, loopNumber }, depth }) => {
+          {visibleRows.map(({ node: { event, children, loopNumber }, depth }) => {
             const measurement = measurements.get(event.eventId);
             const usage = event.modelUsage;
             const cacheHitPct = usage && usage.inputTokens > 0 && usage.cachedInputTokens > 0
@@ -276,7 +306,7 @@ export function TraceTree({
                   : null
               : null;
             return (
-            <li key={event.eventId} className={`trace-tree-row ${depth > 0 ? "nested" : ""} ${event.eventId === selectedEventId ? "active" : ""} ${event.hasError ? "has-error" : ""}`} style={{ paddingLeft: `${Math.min(depth, 8) * 16 + 2}px`, "--tree-indent": `${Math.min(depth, 8) * 16}px` } as CSSProperties}>
+            <li key={event.eventId} data-tree-event-id={event.eventId} className={`trace-tree-row ${depth > 0 ? "nested" : ""} ${event.eventId === selectedEventId ? "active" : ""} ${event.hasError ? "has-error" : ""}`} style={{ paddingLeft: `${Math.min(depth, 8) * 16 + 2}px`, "--tree-indent": `${Math.min(depth, 8) * 16}px` } as CSSProperties}>
               {children.length ? (
                 <button type="button" className="trace-tree-toggle" aria-label={`${(depth === 0 && event.eventId !== openGroup) || collapsed.has(event.eventId) ? "Expand" : "Collapse"} branch #${event.index}`} aria-expanded={!(depth === 0 && event.eventId !== openGroup) && !collapsed.has(event.eventId)} onClick={() => {
                   if (depth === 0) setOpenGroupId(event.eventId === openGroup && !collapsed.has(event.eventId) ? null : event.eventId);

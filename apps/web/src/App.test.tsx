@@ -1509,6 +1509,22 @@ describe("App sessions list live motion", () => {
     expect(document.querySelector<HTMLDialogElement>(".inspector-drawer")?.open).toBe(true);
   });
 
+  it("steps through trace tree rows with arrow and j/k keys when the inspector drawer is open", async () => {
+    const user = { ...makeEvent("kbd-user", {}), index: 1, eventKind: "user" as const, preview: "User prompt" };
+    const child = { ...makeEvent("kbd-reply", {}), index: 2, eventKind: "assistant" as const, preview: "Assistant answer" };
+    tracePagesById["trace-c"] = makeTracePageWithEvents(tracesById["trace-c"]!, [user, child]);
+    const view = render(<App />);
+    await waitFor(() => expect(document.querySelectorAll(".trace-tree-row")).toHaveLength(2));
+    fireEvent.click(view.getByRole("button", { name: "Inspect event #1 user: User prompt" }));
+    expect(document.querySelector(".inspector-step-meta")?.textContent).toContain("#1");
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    await waitFor(() => expect(document.querySelector(".inspector-step-meta")?.textContent).toContain("#2"));
+    fireEvent.keyDown(window, { key: "k" });
+    await waitFor(() => expect(document.querySelector(".inspector-step-meta")?.textContent).toContain("#1"));
+    fireEvent.keyDown(window, { key: "j" });
+    await waitFor(() => expect(document.querySelector(".inspector-step-meta")?.textContent).toContain("#2"));
+  });
+
   it("opens the inspector drawer from timeline entries and closes it without losing the session", async () => {
     tracePagesById["trace-c"] = makeTracePageWithEvents(tracesById["trace-c"]!, [makeEvent("drawer-event", {})]);
     const view = render(<App />);

@@ -2648,7 +2648,10 @@ export function App(): JSX.Element {
         {inspectorStep ? <section className="inspector-explorer">
           <div className="inspector-drawer-bar">
             <div><strong id="inspector-title">Trace Inspector</strong><span className="inspector-session-label">{selectedTraceLabel}</span></div>
-            <button type="button" autoFocus aria-label="Close trace inspector" onClick={() => { setInspectorStep(null); inspectorDialogRef.current?.close(); }}>Close <span aria-hidden="true">×</span></button>
+            <div className="inspector-drawer-bar-actions">
+              <span className="inspector-kbd-hint mono" aria-hidden="true">↑/↓ or j/k step · Esc close</span>
+              <button type="button" autoFocus aria-label="Close trace inspector" onClick={() => { setInspectorStep(null); inspectorDialogRef.current?.close(); }}>Close <span aria-hidden="true">×</span></button>
+            </div>
           </div>
           <div className="inspector-session-summary">
             {eventKindFilterControl}
@@ -2663,7 +2666,7 @@ export function App(): JSX.Element {
           </div>
           {inspectorRefreshError && <p className="inspector-refresh-error" role="alert">{inspectorRefreshError}</p>}
           <div className="inspector-explorer-panes">
-            <TraceTree key={selectedId} headerActions={<button type="button" className="trace-tree-refresh" aria-label="Refresh events" title={inspectorRefreshing ? "Refreshing events…" : "Refresh events"} aria-busy={inspectorRefreshing} disabled={inspectorRefreshing} onClick={() => void refreshInspector()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.6-1L20 9M4 15l2.3 3A7 7 0 0 0 17.9 17" /></svg></button>} events={inspectorVisibleEvents} measurements={inspectorMeasurements} selectedEventId={inspectorStep.event.eventId} onSelectEvent={jumpToEvent} />
+            <TraceTree key={selectedId} keyboardNavigation="active" headerActions={<button type="button" className="trace-tree-refresh" aria-label="Refresh events" title={inspectorRefreshing ? "Refreshing events…" : "Refresh events"} aria-busy={inspectorRefreshing} disabled={inspectorRefreshing} onClick={() => void refreshInspector()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.6-1L20 9M4 15l2.3 3A7 7 0 0 0 17.9 17" /></svg></button>} events={inspectorVisibleEvents} measurements={inspectorMeasurements} selectedEventId={inspectorStep.event.eventId} onSelectEvent={jumpToEvent} />
             <InspectorStep key={inspectorStep.event.eventId} group={inspectorStep} details={expandedEventById} loading={[inspectorStep.event, inspectorStep.call, inspectorStep.result].some(item => item && loadingExpandedEventIds.has(item.eventId))} error={[inspectorStep.event, inspectorStep.call, inspectorStep.result].map(item => item ? expandedEventErrorById[item.eventId] : "").filter(Boolean).join(" · ")} measurement={inspectorMeasurements.get(inspectorStep.event.eventId)} groupMeasurement={inspectorGroupMeasurement?.measurement} usageScope={inspectorGroupMeasurement?.scope ?? "group"} groupUsage={inspectorGroupMeasurement?.usage} />
           </div>
         </section> : (
