@@ -573,6 +573,12 @@ function deriveActivityStatus(options: ActivityStatusOptions): ActivityStatus {
   return { status: "idle", reason: "no_active_signal" };
 }
 
+function lastActivityTimestampMs(summary: Pick<TraceSummary, "lastEventTs" | "mtimeMs">): number {
+  return typeof summary.lastEventTs === "number" && Number.isFinite(summary.lastEventTs) && summary.lastEventTs > 0
+    ? summary.lastEventTs
+    : summary.mtimeMs;
+}
+
 function withDerivedActivityStatus(
   summary: TraceSummary,
   events: NormalizedEvent[],
@@ -584,7 +590,7 @@ function withDerivedActivityStatus(
   const activityStatus = deriveActivityStatus({
     events,
     unmatchedToolUses: summary.unmatchedToolUses,
-    updatedMs: Math.max(summary.lastEventTs ?? 0, fileMtimeMs),
+    updatedMs: lastActivityTimestampMs({ lastEventTs: summary.lastEventTs, mtimeMs: fileMtimeMs }),
     nowMs: nowMsValue,
     scanConfig,
   });
@@ -617,7 +623,7 @@ function withDerivedActivityStatus(
 
 function withAgedActivityStatus(summary: TraceSummary, fileMtimeMs: number, scanConfig: AppConfig["scan"], nowMsValue: number): TraceSummary {
   if (summary.activityStatus === "idle") return summary;
-  const updatedMs = Math.max(summary.lastEventTs ?? 0, fileMtimeMs);
+  const updatedMs = lastActivityTimestampMs({ lastEventTs: summary.lastEventTs, mtimeMs: fileMtimeMs });
   if (updatedMs <= 0) {
     return { ...summary, activityStatus: "idle", activityReason: "stale_timeout" };
   }
@@ -700,7 +706,7 @@ function summarize(
     if (!toolUseIds.has(id)) unmatchedToolResults += 1;
   }
 
-  const updatedMs = Math.max(lastEventTs ?? 0, file.mtimeMs);
+  const updatedMs = lastActivityTimestampMs({ lastEventTs, mtimeMs: file.mtimeMs });
   const activityStatus = deriveActivityStatus({
     events,
     unmatchedToolUses,
@@ -774,7 +780,12 @@ function summarize(
 }
 
 function sortSummaries(items: TraceSummary[]): TraceSummary[] {
-  return [...items].sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));
+  return [...items].sort(
+    (a, b) =>
+      lastActivityTimestampMs(b) - lastActivityTimestampMs(a) ||
+      b.mtimeMs - a.mtimeMs ||
+      a.path.localeCompare(b.path),
+  );
 }
 
 function buildToc(events: NormalizedEvent[]): TraceTocItem[] {

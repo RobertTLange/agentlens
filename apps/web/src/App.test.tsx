@@ -3963,6 +3963,28 @@ describe("App sessions list live motion", () => {
     expect(row.querySelector(".trace-meta")).toBeNull();
   });
 
+  it("sorts sessions by lastEventTs even when an older session has a newer file mtimeMs", async () => {
+    const anchorMs = 2_000_000_000_000;
+    tracesById = {
+      "trace-old-touched": {
+        ...makeTrace("trace-old-touched", anchorMs, "idle"),
+        lastEventTs: anchorMs - 86_400_000,
+      },
+      "trace-recent": {
+        ...makeTrace("trace-recent", anchorMs - 60_000, "running"),
+        lastEventTs: anchorMs - 60_000,
+      },
+    };
+    tracePagesById = Object.fromEntries(
+      Object.values(tracesById).map((summary) => [summary.id, makeTracePage(summary)]),
+    );
+
+    render(<App />);
+    await waitFor(() => expect(document.querySelectorAll(".trace-row")).toHaveLength(2));
+    const orderedIds = Array.from(document.querySelectorAll<HTMLElement>(".trace-row")).map((el) => el.dataset.traceId);
+    expect(orderedIds).toEqual(["trace-recent", "trace-old-touched"]);
+  });
+
   it("shows a copy icon in expanded path view and copies the full path", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(window.navigator, "clipboard", {

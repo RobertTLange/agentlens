@@ -315,17 +315,18 @@ describe("terminal trace activity status", () => {
   });
 
   it("keeps a final assistant question waiting for input", async () => {
+    const nowMs = Date.now();
     const summary = await loadSummaryForAgentLog({
       agent: "codex",
       relativePath: ".codex/sessions/2026/02/12/status.jsonl",
       fileContents: [
         JSON.stringify({
-          timestamp: "2026-02-12T10:00:00.000Z",
+          timestamp: new Date(nowMs - 2_000).toISOString(),
           type: "session_meta",
           payload: { id: "codex-waiting-terminal-prompt" },
         }),
         JSON.stringify({
-          timestamp: "2026-02-12T10:00:01.000Z",
+          timestamp: new Date(nowMs - 1_000).toISOString(),
           type: "response_item",
           payload: {
             type: "message",
@@ -334,7 +335,7 @@ describe("terminal trace activity status", () => {
           },
         }),
         JSON.stringify({
-          timestamp: "2026-02-12T10:00:02.000Z",
+          timestamp: new Date(nowMs).toISOString(),
           type: "event_msg",
           payload: { type: "task_complete" },
         }),

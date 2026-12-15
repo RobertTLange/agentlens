@@ -16,6 +16,28 @@ interface StatusFixtureOptions {
   statusWaitingTtlMs?: number;
 }
 
+const FIXTURE_BASE_MS = Date.parse("2026-02-12T10:00:00.000Z");
+
+function rebaseFixtureLinesToAnchor(lines: string[], anchorMs: number): string[] {
+  return lines.map((line) => {
+    try {
+      const parsed = JSON.parse(line) as { timestamp?: unknown };
+      if (typeof parsed.timestamp === "string" && parsed.timestamp.startsWith("2026-02-12T10:00:")) {
+        const parsedMs = Date.parse(parsed.timestamp);
+        if (Number.isFinite(parsedMs)) {
+          return JSON.stringify({
+            ...parsed,
+            timestamp: new Date(anchorMs + (parsedMs - FIXTURE_BASE_MS)).toISOString(),
+          });
+        }
+      }
+    } catch {
+      // keep raw line
+    }
+    return line;
+  });
+}
+
 async function loadSummaryForCodexLines(
   lines: string[],
   options: StatusFixtureOptions = {},
@@ -24,7 +46,8 @@ async function loadSummaryForCodexLines(
   const codexDir = path.join(root, ".codex", "sessions", "2026", "02", "12");
   await mkdir(codexDir, { recursive: true });
   const tracePath = path.join(codexDir, "status-test.jsonl");
-  await writeFile(tracePath, lines.join("\n"), "utf8");
+  const anchorMs = options.mtimeMs ?? Date.now();
+  await writeFile(tracePath, rebaseFixtureLinesToAnchor(lines, anchorMs - 2_000).join("\n"), "utf8");
   if (options.mtimeMs !== undefined) {
     const mtime = new Date(options.mtimeMs);
     await utimes(tracePath, mtime, mtime);
@@ -362,16 +385,17 @@ describe("trace activity status", () => {
     const root = await createTempRoot();
     const codexDir = path.join(root, ".codex", "sessions", "2026", "02", "12");
     await mkdir(codexDir, { recursive: true });
+    const nowMs = Date.now();
     await writeFile(
       path.join(codexDir, "status-refresh.jsonl"),
       [
         JSON.stringify({
-          timestamp: "2026-02-12T10:00:00.000Z",
+          timestamp: new Date(nowMs - 10).toISOString(),
           type: "session_meta",
           payload: { id: "stale-refresh-status" },
         }),
         JSON.stringify({
-          timestamp: "2026-02-12T10:00:01.000Z",
+          timestamp: new Date(nowMs).toISOString(),
           type: "response_item",
           payload: {
             type: "function_call",
@@ -553,5 +577,83 @@ describe("trace activity status", () => {
     expect(summary.activityBinCount).toBe(12);
     expect(summary.activityBins).toHaveLength(12);
     expect(summary.activityBins?.some((value) => value > 0)).toBe(true);
+  });
+
+  it("keeps an old session idle and sorted by lastEventTs even when file mtime is bumped to now", async () => {
+    const root = await createTempRoot();
+    const codexDir = path.join(root, ".codex", "sessions", "2026", "12", "15");
+    await mkdir(codexDir, { recursive: true });
+    const nowMs = Date.now();
+    const oldSessionPath = path.join(codexDir, "old-touched.jsonl");
+    const recentSessionPath = path.join(codexDir, "recent-active.jsonl");
+
+    await writeFile(
+      oldSessionPath,
+      [
+        JSON.stringify({
+          timestamp: new Date(nowMs - 24 * 60 * 60_000).toISOString(),
+          type: "session_meta",
+          payload: { id: "old-touched" },
+        }),
+        JSON.stringify({
+          timestamp: new Date(nowMs - 24 * 60 * 60_000 + 5_000).toISOString(),
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "Should I proceed?" }],
+          },
+        }),
+      ].join("\n"),
+      "utf8",
+    );
+    await writeFile(
+      recentSessionPath,
+      [
+        JSON.stringify({
+          timestamp: new Date(nowMs - 60_000).toISOString(),
+          type: "session_meta",
+          payload: { id: "recent-active" },
+        }),
+        JSON.stringify({
+          timestamp: new Date(nowMs - 5_000).toISOString(),
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "Working on fix." }],
+          },
+        }),
+      ].join("\n"),
+      "utf8",
+    );
+
+    // Bump old session's mtime newer than the recent session (e.g. idle process metadata flush).
+    await utimes(recentSessionPath, new Date(nowMs - 5_000), new Date(nowMs - 5_000));
+    await utimes(oldSessionPath, new Date(nowMs), new Date(nowMs));
+
+    const config = mergeConfig({
+      sessionLogDirectories: [],
+      sources: {
+        codex_home: {
+          name: "codex_home",
+          enabled: true,
+          roots: [path.join(root, ".codex", "sessions")],
+          includeGlobs: ["**/*.jsonl"],
+          excludeGlobs: [],
+          maxDepth: 8,
+          agentHint: "codex",
+        },
+        claude_projects: { name: "claude_projects", enabled: false, roots: [], includeGlobs: ["**/*.jsonl"], excludeGlobs: [], maxDepth: 8, agentHint: "claude" },
+        claude_history: { name: "claude_history", enabled: false, roots: [], includeGlobs: ["history.jsonl"], excludeGlobs: [], maxDepth: 8, agentHint: "claude" },
+      },
+    });
+    const index = new TraceIndex(config);
+    await index.refresh();
+
+    const summaries = index.getSummaries();
+    expect(summaries.map((item) => item.sessionId)).toEqual(["recent-active", "old-touched"]);
+    expect(summaries[0]?.activityStatus).toBe("running");
+    expect(summaries[1]?.activityStatus).toBe("idle");
   });
 });

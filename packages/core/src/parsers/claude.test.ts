@@ -154,4 +154,27 @@ describe("ClaudeParser", () => {
     expect(output.events[0]?.tocLabel).toBe("Turn duration (2.9 s)");
     expect(output.events[1]?.preview).toBe("Stop hook summary (2 hooks)");
   });
+
+  it("does not treat cost-state startTime as the event timestamp", () => {
+    const parser = new ClaudeParser();
+    const text = [
+      JSON.stringify({
+        type: "assistant",
+        timestamp: "2026-12-15T18:00:00.000Z",
+        sessionId: "sess-1",
+        message: { role: "assistant", content: [{ type: "text", text: "Done." }] },
+      }),
+      JSON.stringify({
+        type: "cost-state",
+        sessionId: "sess-1",
+        startTime: Date.parse("2026-12-10T10:00:00.000Z"),
+        totalCostUSD: 1.25,
+      }),
+    ].join("\n");
+
+    const output = parser.parse(makeDiscoveredFile(), text);
+    expect(output.events).toHaveLength(2);
+    expect(output.events[0]?.timestampMs).toBe(Date.parse("2026-12-15T18:00:00.000Z"));
+    expect(output.events[1]?.timestampMs).toBeNull();
+  });
 });

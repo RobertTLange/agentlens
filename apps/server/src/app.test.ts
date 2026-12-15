@@ -39,9 +39,10 @@ import {
 } from "./app.js";
 
 function buildTraceLog(sessionId: string, sequence: number, withToolEvents: boolean): string {
-  const firstTs = new Date(Date.UTC(2026, 1, 11, 10, 0, sequence)).toISOString();
-  const secondTs = new Date(Date.UTC(2026, 1, 11, 10, 0, sequence + 1)).toISOString();
-  const thirdTs = new Date(Date.UTC(2026, 1, 11, 10, 0, sequence + 2)).toISOString();
+  const baseMs = Date.UTC(2026, 1, 11, 10, 0, 0) + sequence * 10_000;
+  const firstTs = new Date(baseMs).toISOString();
+  const secondTs = new Date(baseMs + 1_000).toISOString();
+  const thirdTs = new Date(baseMs + 2_000).toISOString();
 
   const rows: string[] = [
     JSON.stringify({

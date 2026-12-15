@@ -1,6 +1,6 @@
 import type { ParseOutput, TraceParser } from "./types.js";
 import type { DiscoveredTraceFile } from "../discovery.js";
-import { asArray, asRecord, asString, compactText, normalizePreview } from "../utils.js";
+import { asArray, asRecord, asString, compactText, normalizePreview, parseEpochMs } from "../utils.js";
 import { eventKindFromRole, extractTextBlocks, guessTimestamp, makeEvent, parseJsonLines } from "./common.js";
 
 function normalizeToolType(rawName: string): string {
@@ -69,7 +69,8 @@ export class ClaudeParser implements TraceParser {
 
       const value = row.value;
       const rawType = asString(value.type).toLowerCase();
-      const timestampMs = guessTimestamp(value);
+      const timestampMs =
+        rawType === "cost-state" ? parseEpochMs(value.timestamp ?? value.ts) : guessTimestamp(value);
       const rowSessionId = asString(value.session_id || value.sessionId);
       sessionId ||= rowSessionId;
       const parentEventId = asString(value.parentUuid || value.parent_uuid || value.parent_event_id);

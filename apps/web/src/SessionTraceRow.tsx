@@ -478,7 +478,10 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
         ? `${shortSessionId} · ${tailPath}`
         : tailPath;
   const startMs = trace.firstEventTs ?? null;
-  const updatedMs = Math.max(trace.lastEventTs ?? 0, trace.mtimeMs);
+  const updatedMs =
+    typeof trace.lastEventTs === "number" && Number.isFinite(trace.lastEventTs) && trace.lastEventTs > 0
+      ? trace.lastEventTs
+      : trace.mtimeMs;
   const lastEventAge = formatCompactAge(trace.lastEventTs ?? null, nowMs);
   const statusClass =
     activityStatus === "waiting_input"

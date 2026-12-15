@@ -173,8 +173,19 @@ function buildAgentBadges(event: TracePage["events"][number]): string[] {
   return badges.slice(0, 3);
 }
 
+function lastActivityTimestampMs(trace: Pick<TraceSummary, "lastEventTs" | "mtimeMs">): number {
+  return typeof trace.lastEventTs === "number" && Number.isFinite(trace.lastEventTs) && trace.lastEventTs > 0
+    ? trace.lastEventTs
+    : trace.mtimeMs;
+}
+
 function sortTraces(traces: TraceSummary[]): TraceSummary[] {
-  return [...traces].sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));
+  return [...traces].sort(
+    (a, b) =>
+      lastActivityTimestampMs(b) - lastActivityTimestampMs(a) ||
+      b.mtimeMs - a.mtimeMs ||
+      a.path.localeCompare(b.path),
+  );
 }
 
 function limitRecentTraces(traces: TraceSummary[]): TraceSummary[] {
@@ -528,7 +539,7 @@ export function App(): JSX.Element {
   const applyManualStopOverride = useCallback((trace: TraceSummary): TraceSummary => {
     const manualStopAtMs = manualStopAtByTraceIdRef.current[trace.id];
     if (!manualStopAtMs) return trace;
-    const latestActivityMs = Math.max(trace.lastEventTs ?? 0, trace.mtimeMs);
+    const latestActivityMs = lastActivityTimestampMs(trace);
     if (latestActivityMs > manualStopAtMs) {
       delete manualStopAtByTraceIdRef.current[trace.id];
       return trace;
@@ -722,9 +733,7 @@ export function App(): JSX.Element {
         : selectedTraceSummary.sessionId || selectedTraceSummary.id
     : selectedAdHocPath || "";
   const selectedTraceEventCount = selectedTraceSummary?.eventCount ?? 0;
-  const selectedTraceUpdatedMs = selectedTraceSummary
-    ? Math.max(selectedTraceSummary.lastEventTs ?? 0, selectedTraceSummary.mtimeMs)
-    : null;
+  const selectedTraceUpdatedMs = selectedTraceSummary ? lastActivityTimestampMs(selectedTraceSummary) : null;
   const selectedTraceCompactionSummary = selectedTraceSummary
     ? ` · compact ${selectedTraceSummary.compactionCount}${selectedTraceSummary.lastCompactionTs ? ` (${fmtTimeAgo(selectedTraceSummary.lastCompactionTs, clockNowMs)})` : ""}`
     : "";
