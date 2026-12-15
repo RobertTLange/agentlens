@@ -43,6 +43,7 @@ describe("trace tree", () => {
       event("call-two", 3, { modelUsage: { ...usage, inputTokens: 300, costUsd: 0.06 } }),
     ]);
     expect(traceGroupUsage(tree[0]!)).toEqual({ inputTokens: 400, outputTokens: 40, cachedInputTokens: 160, costUsd: 0.08 });
+    expect(traceTreeMeasurements(tree).get("user")?.costUsd).toBeCloseTo(0.08, 6);
     tree[0]!.children[1]!.event.modelUsage!.costUsd = null;
     expect(traceGroupUsage(tree[0]!).costUsd).toBeNull();
   });

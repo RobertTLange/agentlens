@@ -4,6 +4,7 @@ import type { NormalizedEvent } from "@agentlens/contracts";
 import { InspectorEventContent } from "./InspectorEventContent.js";
 import type { InspectorEventGroup } from "./inspector-view-model.js";
 import type { TraceTreeMeasurement, TraceGroupUsage } from "./trace-tree-model.js";
+import { formatUsd } from "./view-model.js";
 
 function isSyntheticUsageEvent(event: NormalizedEvent): boolean {
   if (!event.modelUsage) return false;
@@ -88,7 +89,7 @@ export function InspectorStep({ group, details, loading, error, measurement, gro
           <div className="inspector-usage-card usage-cache"><dt><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l8-4 8 4-8 4-8-4m0 0v10l8 4 8-4V7m-8 4v10" /></svg>Cached input</dt><dd>{usage.cachedInputTokens.toLocaleString()}</dd></div>
           <div className="inspector-usage-card usage-output"><dt><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4M4 15v5h16v-5" /></svg>Output tokens</dt><dd>{usage.outputTokens.toLocaleString()}</dd></div>
           <div className="inspector-usage-card usage-total"><dt><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 12h14M5 19h14m-7-17v20" /></svg>Total tokens</dt><dd>{usage.totalTokens.toLocaleString()}</dd></div>
-          <div className="inspector-usage-card usage-cost"><dt><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18m5-14c-1-3-10-3-10 1 0 5 10 3 10 8 0 4-9 4-10 1" /></svg>Cost</dt><dd>{usage.costUsd == null ? "Unavailable" : usage.costUsd.toLocaleString(undefined, { style: "currency", currency: "USD", minimumFractionDigits: 4 })}</dd></div>
+          <div className="inspector-usage-card usage-cost"><dt><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18m5-14c-1-3-10-3-10 1 0 5 10 3 10 8 0 4-9 4-10 1" /></svg>Cost</dt><dd>{usage.costUsd == null ? "Unavailable" : formatUsd(usage.costUsd)}</dd></div>
         </dl><p className="subtle">Cached input is included in input tokens. Event grouping into model calls is inferred.</p></> : <p>{measurement?.tokens != null ? `${measurement.tokens.toLocaleString()} tokens summed from recorded model calls in this loaded branch.` : "No model token usage was recorded for this step. Check its model-call parent for usage."}</p>}
         {tokenShare != null && <section className="inspector-token-share" aria-label="Session token consumption">
           <p>{measurement!.tokens!.toLocaleString()} of {groupMeasurement!.tokens!.toLocaleString()} session tokens · {tokenShare.toLocaleString(undefined, { maximumFractionDigits: 1 })}%</p>
@@ -114,7 +115,7 @@ export function InspectorStep({ group, details, loading, error, measurement, gro
             { label: "Cost", value: usage.costUsd, total: groupUsage.costUsd },
           ]).map(({ label, value, total }) => {
             const percent = value != null && total != null && total > 0 ? Math.min(100, Math.max(0, value / total * 100)) : null;
-            const format = (amount: number): string => label === "Cost" ? amount.toLocaleString(undefined, { style: "currency", currency: "USD", minimumFractionDigits: 4 }) : amount.toLocaleString();
+            const format = (amount: number): string => label === "Cost" ? formatUsd(amount) : amount.toLocaleString();
             return <div className="inspector-group-share" key={label}>
               <div><span>{label}</span><span>{value == null ? "Unavailable" : format(value)}{total != null && <> of {format(total)}</>}{percent != null && <> · {percent.toLocaleString(undefined, { maximumFractionDigits: 1 })}%</>}</span></div>
               {percent != null ? <progress className="inspector-duration-bar" aria-label={`Share of group ${label.toLowerCase()}`} value={percent} max={100} /> : <p className="subtle">{total === 0 ? "No recorded consumption in this group." : "Group total unavailable; some usage is unpriced."}</p>}

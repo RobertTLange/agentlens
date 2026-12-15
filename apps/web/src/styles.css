@@ -4710,7 +4710,20 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 .trace-tree-row.nested::before { content: ""; position: absolute; left: calc(var(--tree-indent) - 8px); top: -3px; width: 8px; height: calc(50% + 3px); border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); pointer-events: none; }
 .trace-tree-row:hover { background: var(--surface); }
 .trace-tree-row.active { background: var(--trace-selected-bg); }
-.trace-tree-row.has-error .trace-tree-meta { color: #b91c1c; }
+.trace-tree-row.has-error { border-left: 2.5px solid var(--danger); background: color-mix(in srgb, var(--danger) 5%, transparent); }
+.trace-tree-row.has-error .trace-tree-meta { color: var(--danger); }
+.trace-tree-arg-snippet { color: var(--muted); font-weight: 400; font-size: 0.66rem; }
+.trace-tree-error-snippet { grid-column: 1 / -1; color: var(--danger); font-size: 0.62rem; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trace-tree-turn-cost { color: var(--secondary-ink); font-weight: 600; }
+.trace-tree-usage { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding-top: 7px; margin-top: 3px; border-top: 1px solid var(--line); font-size: 0.65rem; line-height: 1.45; color: var(--secondary-ink); font-variant-numeric: tabular-nums; }
+.trace-tree-usage > span { min-width: 0; }
+.trace-tree-usage-label { display: block; color: var(--subtle-ink); font-size: 0.57rem; }
+.trace-tree-usage strong { font-weight: 600; }
+.trace-tree-cache-pct { margin-left: 4px; color: var(--subtle-ink); font-size: 0.56rem; font-weight: 500; }
+.trace-tree-cost-value { color: var(--accent); }
+.trace-tree-hotspot { grid-column: 1 / -1; display: block; height: 2px; margin-top: 4px; border-radius: 999px; background: color-mix(in srgb, var(--line) 75%, transparent); overflow: hidden; }
+.trace-tree-hotspot > span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), #6366f1); }
+.trace-tree-hotspot.is-hot > span { background: linear-gradient(90deg, #f59e0b, #ef4444); }
 .trace-tree-toggle, .trace-tree-leaf { flex: 0 0 22px; width: 22px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--subtle-ink); }
 .trace-tree-toggle { cursor: pointer; }
 .trace-tree-toggle:hover { background: var(--surface-raised); color: var(--muted); }
@@ -4725,10 +4738,6 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 .trace-tree-count { flex: 0 0 auto; display: grid; place-items: center; min-width: 19px; height: 19px; padding: 0 4px; border-radius: 5px; background: var(--surface-raised); color: var(--subtle-ink); font-size: 0.6rem; }
 .trace-tree-metrics { grid-column: 2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px 8px; color: var(--subtle-ink); font-size: 0.6rem; font-variant-numeric: tabular-nums; }
 .trace-tree-metrics > span { white-space: nowrap; }
-.trace-tree-usage { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding-top: 7px; margin-top: 3px; border-top: 1px solid var(--line); font-size: 0.65rem; line-height: 1.5; color: var(--secondary-ink); font-variant-numeric: tabular-nums; }
-.trace-tree-usage > span { min-width: 0; }
-.trace-tree-usage-label { display: block; color: var(--subtle-ink); font-size: 0.57rem; }
-.trace-tree-usage strong { font-weight: 500; }
 .trace-tree-row:has(.trace-tree-usage) { margin-top: 7px; margin-bottom: 5px; background: var(--surface); }
 .trace-tree-row:has(.trace-tree-usage) .trace-tree-metrics { grid-column: 1 / -1; justify-content: flex-start; }
 .trace-tree-row.active:has(.trace-tree-usage) { background: var(--trace-selected-bg); }

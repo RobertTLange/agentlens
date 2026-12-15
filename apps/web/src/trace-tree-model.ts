@@ -54,10 +54,11 @@ export interface TraceTreeMeasurement {
   durationSeconds: number | null;
   durationEstimated?: boolean;
   tokens: number | null;
+  costUsd?: number | null;
 }
 
 export function traceTreeMeasurements(roots: TraceTreeNode[]): Map<string, TraceTreeMeasurement> {
-  const totals = new Map<string, { start: number | null; end: number | null; samples: number; tokens: number | null }>();
+  const totals = new Map<string, { start: number | null; end: number | null; samples: number; tokens: number | null; costUsd: number | null }>();
   const ordered: TraceTreeNode[] = [];
   const pending = [...roots];
   while (pending.length) {
@@ -72,15 +73,24 @@ export function traceTreeMeasurements(roots: TraceTreeNode[]): Map<string, Trace
     let end = start;
     let samples = start === null ? 0 : 1;
     let tokens = node.event.consumedTokens !== undefined && Number.isFinite(node.event.consumedTokens) && node.event.consumedTokens >= 0 ? node.event.consumedTokens : null;
+    let costUsd = node.event.modelUsage?.costUsd != null && Number.isFinite(node.event.modelUsage.costUsd) && node.event.modelUsage.costUsd >= 0
+      ? node.event.modelUsage.costUsd
+      : null;
     for (const child of node.children) {
       const childTotal = totals.get(child.event.eventId)!;
       if (childTotal.start !== null) start = start === null ? childTotal.start : Math.min(start, childTotal.start);
       if (childTotal.end !== null) end = end === null ? childTotal.end : Math.max(end, childTotal.end);
       samples += childTotal.samples;
       if (childTotal.tokens !== null) tokens = (tokens ?? 0) + childTotal.tokens;
+      if (childTotal.costUsd !== null) costUsd = (costUsd ?? 0) + childTotal.costUsd;
     }
-    totals.set(node.event.eventId, { start, end, samples, tokens });
-    result.set(node.event.eventId, { durationSeconds: samples > 1 && start !== null && end !== null ? (end - start) / 1000 : null, tokens });
+    totals.set(node.event.eventId, { start, end, samples, tokens, costUsd });
+    const measurement: TraceTreeMeasurement = {
+      durationSeconds: samples > 1 && start !== null && end !== null ? (end - start) / 1000 : null,
+      tokens,
+    };
+    if (costUsd !== null) measurement.costUsd = costUsd;
+    result.set(node.event.eventId, measurement);
   }
   for (const { call, result: output } of groupInspectorEvents(ordered.map(node => node.event))) {
     if (!call || !output || call.timestampMs === null || output.timestampMs === null) continue;
