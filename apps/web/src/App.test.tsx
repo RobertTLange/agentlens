@@ -3890,6 +3890,26 @@ describe("App sessions list live motion", () => {
     await waitFor(() => expect(document.querySelectorAll(".trace-row").length).toBe(1));
   });
 
+  it("renders latest user prompt and active tool focus on session rows", async () => {
+    tracesById["trace-c"] = {
+      ...tracesById["trace-c"]!,
+      activityStatus: "running",
+      projectName: "agentic-garden",
+      title: "Update Agents.md With CEST Time",
+      latestUserPrompt: "Summarize loop work and timeline TOC",
+      lastAction: "Edit: TraceTree.tsx",
+    };
+    tracePagesById["trace-c"] = makeTracePage(tracesById["trace-c"]!);
+    render(<App />);
+    await waitFor(() => expect(document.querySelectorAll(".trace-row").length).toBe(3));
+
+    const row = getTraceRow("trace-c");
+    expect(row.querySelector(".trace-focus-text")?.textContent).toBe("Summarize loop work and timeline TOC");
+    expect(row.querySelector(".trace-focus-action")?.textContent).toBe("Edit: TraceTree.tsx");
+    expect(row.querySelector(".trace-focus-action")?.classList.contains("is-running")).toBe(true);
+    expect(row.querySelector(".trace-meta")).toBeNull();
+  });
+
   it("shows a copy icon in expanded path view and copies the full path", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(window.navigator, "clipboard", {

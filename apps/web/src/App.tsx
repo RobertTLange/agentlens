@@ -563,7 +563,7 @@ export function App(): JSX.Element {
       if (sessionAgentFilter && trace.agent !== sessionAgentFilter) return false;
       const q = query.trim().toLowerCase();
       if (!q) return true;
-      const search = `${trace.title ?? ""}\n${trace.projectName ?? ""}\n${trace.cwd ?? ""}\n${trace.path}\n${trace.agent}\n${trace.sessionId}\n${trace.id}`.toLowerCase();
+      const search = `${trace.title ?? ""}\n${trace.latestUserPrompt ?? ""}\n${trace.lastAction ?? ""}\n${trace.projectName ?? ""}\n${trace.cwd ?? ""}\n${trace.path}\n${trace.agent}\n${trace.sessionId}\n${trace.id}`.toLowerCase();
       return search.includes(q);
     },
     [query, sessionAgentFilter, sessionStatusFilter],

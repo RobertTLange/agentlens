@@ -447,10 +447,22 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
   const traceIcon = iconForAgent(trace.agent);
   const rawSessionId = trace.sessionId || trace.id;
   const displayTitle = trace.title?.trim() || "";
+  const latestPrompt = trace.latestUserPrompt?.trim() || "";
+  const lastAction = trace.lastAction?.trim() || "";
+  const showLastAction = Boolean(lastAction && (activityStatus !== "idle" || latestPrompt));
+  const showCurrentFocus = Boolean(latestPrompt || showLastAction);
   const projectName = trace.projectName?.trim() || "";
   const sessionName = displayTitle || rawSessionId;
   const sessionNameTooltip = displayTitle
-    ? [displayTitle, trace.cwd || projectName, rawSessionId].filter(Boolean).join("\n")
+    ? [
+        displayTitle,
+        latestPrompt ? `Latest: ${latestPrompt}` : "",
+        lastAction ? `Last action: ${lastAction}` : "",
+        trace.cwd || projectName,
+        rawSessionId,
+      ]
+        .filter(Boolean)
+        .join("\n")
     : rawSessionId;
   const shortSessionId =
     rawSessionId && !rawSessionId.includes("/") && !rawSessionId.includes("\\")
@@ -622,6 +634,24 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
             <span className="trace-agent-chip mono">{trace.agent}</span>
           </div>
         </div>
+        {showCurrentFocus && (
+          <div className="trace-current-focus">
+            {latestPrompt && (
+              <span className="trace-focus-prompt" title={`Latest prompt: ${latestPrompt}`}>
+                <span className="trace-focus-arrow" aria-hidden="true">↳</span>
+                <span className="trace-focus-text">{latestPrompt}</span>
+              </span>
+            )}
+            {showLastAction && (
+              <span
+                className={`trace-focus-action mono ${activityStatus === "running" ? "is-running" : ""}`}
+                title={`Latest tool action: ${lastAction}`}
+              >
+                {lastAction}
+              </span>
+            )}
+          </div>
+        )}
         <div className="trace-time-grid mono">
           <span className="trace-time-label">updated</span>
           <span className="trace-time-value">{fmtTime(updatedMs)}</span>

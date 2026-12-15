@@ -255,6 +255,8 @@ export interface TraceSummary {
   cwd?: string;
   projectName?: string;
   title?: string;
+  latestUserPrompt?: string;
+  lastAction?: string;
   sizeBytes: number;
   mtimeMs: number;
   firstEventTs?: number | null;

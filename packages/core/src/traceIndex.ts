@@ -719,6 +719,10 @@ function summarize(
     ...(file.sakanaHome ? { sakanaHomes: [file.sakanaHome] } : {}),
   });
   const redactedTitle = sessionNaming.title ? redactText(sessionNaming.title, config.redaction) : "";
+  const redactedLatestPrompt = sessionNaming.latestUserPrompt
+    ? redactText(sessionNaming.latestUserPrompt, config.redaction)
+    : "";
+  const redactedLastAction = sessionNaming.lastAction ? redactText(sessionNaming.lastAction, config.redaction) : "";
   const topTools: NamedCount[] = Array.from(topToolCounts.entries())
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 12)
@@ -734,6 +738,8 @@ function summarize(
     ...(sessionNaming.cwd ? { cwd: sessionNaming.cwd } : {}),
     ...(sessionNaming.projectName ? { projectName: sessionNaming.projectName } : {}),
     ...(redactedTitle ? { title: redactedTitle } : {}),
+    ...(redactedLatestPrompt ? { latestUserPrompt: redactedLatestPrompt } : {}),
+    ...(redactedLastAction ? { lastAction: redactedLastAction } : {}),
     sizeBytes: file.sizeBytes,
     mtimeMs: file.mtimeMs,
     firstEventTs,

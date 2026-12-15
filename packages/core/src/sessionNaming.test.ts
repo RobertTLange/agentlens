@@ -247,6 +247,60 @@ describe("sessionNaming", () => {
     });
   });
 
+  it("extracts latest substantive user prompt and latest tool action for multi-turn sessions", () => {
+    const naming = inferSessionNaming({
+      agent: "antigravity",
+      path: "/tmp/ag/brain/conv-2/.system_generated/logs/transcript.jsonl",
+      sessionId: "conv-2",
+      events: [
+        makeEvent({ index: 1, eventKind: "user", textBlocks: ["Update AGENTS.md with Berlin time"] }),
+        makeEvent({ index: 2, eventKind: "user", textBlocks: ["Improve loop summaries and timeline TOC"] }),
+        makeEvent({ index: 3, eventKind: "user", textBlocks: ["yes, please."] }),
+        makeEvent({
+          index: 4,
+          eventKind: "tool_use",
+          toolName: "edit_file",
+          toolArgsText: JSON.stringify({ Path: "/Users/rob/Dropbox/projects/agentlens/apps/web/src/TraceTree.tsx" }),
+        }),
+      ],
+    });
+    expect(naming.title).toBe("Update AGENTS.md with Berlin time");
+    expect(naming.latestUserPrompt).toBe("Improve loop summaries and timeline TOC");
+    expect(naming.lastAction).toBe("Edit: TraceTree.tsx");
+  });
+
+  it("reads Claude last-prompt metadata and formats Bash command action", () => {
+    const naming = inferSessionNaming({
+      agent: "claude",
+      path: "/Users/rob/.claude/projects/-Users-rob-nautilus/sess.jsonl",
+      sessionId: "sess",
+      events: [
+        makeEvent({ index: 1, eventKind: "user", textBlocks: ["Check 402 errors"] }),
+        makeEvent({
+          index: 2,
+          eventKind: "meta",
+          rawType: "ai-title",
+          raw: { type: "ai-title", aiTitle: "Nautilus 402 errors" },
+        }),
+        makeEvent({
+          index: 3,
+          eventKind: "meta",
+          rawType: "last-prompt",
+          raw: { type: "last-prompt", lastPrompt: "Add retry backoff for webhook delivery" },
+        }),
+        makeEvent({
+          index: 4,
+          eventKind: "tool_use",
+          toolName: "Bash",
+          toolArgsText: JSON.stringify({ command: "npm test -- --run" }),
+        }),
+      ],
+    });
+    expect(naming.title).toBe("Nautilus 402 errors");
+    expect(naming.latestUserPrompt).toBe("Add retry backoff for webhook delivery");
+    expect(naming.lastAction).toBe("Bash: npm test -- --run");
+  });
+
   it("formats home directory as tilde in projectNameFromCwd", () => {
     expect(projectNameFromCwd(os.homedir())).toBe("~");
     expect(projectNameFromCwd("file:///Users/rob/Dropbox/projects/agentlens/")).toBe("agentlens");
