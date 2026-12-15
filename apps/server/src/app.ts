@@ -556,8 +556,9 @@ function asSessionCwd(value: unknown): string {
 }
 
 export function inferSessionCwd(detail: SessionDetail): string {
+  const isSakana = detail.summary?.agent === "sakana";
   for (const event of detail.events) {
-    if (detail.summary.agent === "sakana") {
+    if (isSakana) {
       if (event.rawType === "token_usage") {
         const sakanaProject = asSessionCwd((event.raw as { _sakanaProject?: unknown })._sakanaProject);
         if (sakanaProject) return sakanaProject;
@@ -576,7 +577,7 @@ export function inferSessionCwd(detail: SessionDetail): string {
     }
     if (cwd) return cwd;
   }
-  if (detail.summary.agent === "sakana") {
+  if (isSakana && detail.summary?.path) {
     const normalizedPath = detail.summary.path.replace(/\\/g, "/");
     const markerIndex = normalizedPath.toLowerCase().lastIndexOf("/.sakana/sessions/");
     if (markerIndex > 0) {
