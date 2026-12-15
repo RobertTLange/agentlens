@@ -460,9 +460,11 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
       : "";
   const tailPath = pathTail(trace.path);
   const compactPathLabel =
-    displayTitle && shortSessionId && !tailPath.includes(shortSessionId)
-      ? `${shortSessionId} · ${tailPath}`
-      : tailPath;
+    tailPath === "transcript.jsonl" && shortSessionId
+      ? `${shortSessionId}/${tailPath}`
+      : displayTitle && shortSessionId && !tailPath.includes(shortSessionId)
+        ? `${shortSessionId} · ${tailPath}`
+        : tailPath;
   const startMs = trace.firstEventTs ?? null;
   const updatedMs = Math.max(trace.lastEventTs ?? 0, trace.mtimeMs);
   const lastEventAge = formatCompactAge(trace.lastEventTs ?? null, nowMs);

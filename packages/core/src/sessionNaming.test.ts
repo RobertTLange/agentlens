@@ -202,6 +202,51 @@ describe("sessionNaming", () => {
     expect(naming.title).toBe("Explain session titles");
   });
 
+  it("labels Antigravity subagents from agent_name and SYSTEM_MESSAGE task content", async () => {
+    const agHome = await makeTempDir();
+    const parentId = "560a8cea-b3e4-49e9-a66d-b1ab614759ec";
+    const subId = "0ea4097e-47b9-4708-abb0-ec6ac72e6d2c";
+    const transcriptDir = path.join(agHome, "brain", subId, ".system_generated", "logs");
+    await mkdir(transcriptDir, { recursive: true });
+    const db = new Database(path.join(agHome, "conversation_summaries.db"));
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        workspace_uris TEXT NOT NULL DEFAULT '[]',
+        agent_name TEXT NOT NULL DEFAULT '',
+        parent_conversation_id TEXT NOT NULL DEFAULT ''
+      );
+    `);
+    db.prepare(
+      "INSERT INTO conversation_summaries (conversation_id, title, workspace_uris, agent_name, parent_conversation_id) VALUES (?, ?, ?, ?, ?)",
+    ).run(parentId, "Parent Task", JSON.stringify(["file:///Users/rob/Dropbox/projects/agentic-garden"]), "", "");
+    db.prepare(
+      "INSERT INTO conversation_summaries (conversation_id, title, workspace_uris, agent_name, parent_conversation_id) VALUES (?, ?, ?, ?, ?)",
+    ).run(subId, "", JSON.stringify(["file:///Users/rob/Dropbox/projects/agentic-garden"]), "research", parentId);
+    db.close();
+
+    const naming = inferSessionNaming({
+      agent: "antigravity",
+      path: path.join(transcriptDir, "transcript.jsonl"),
+      sessionId: subId,
+      events: [
+        makeEvent({
+          eventKind: "system",
+          rawType: "SYSTEM_MESSAGE",
+          textBlocks: [
+            "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-15T15:44:20Z sender=560a8cea priority=HIGH content=Review Packet (Role 4: Contracts & Coverage):\ndetails",
+          ],
+        }),
+      ],
+    });
+    expect(naming).toEqual({
+      cwd: "/Users/rob/Dropbox/projects/agentic-garden",
+      projectName: "agentic-garden",
+      title: "research · Review Packet (Role 4: Contracts & Coverage):",
+    });
+  });
+
   it("formats home directory as tilde in projectNameFromCwd", () => {
     expect(projectNameFromCwd(os.homedir())).toBe("~");
     expect(projectNameFromCwd("file:///Users/rob/Dropbox/projects/agentlens/")).toBe("agentlens");

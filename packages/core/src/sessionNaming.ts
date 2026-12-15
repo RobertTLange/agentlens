@@ -15,6 +15,9 @@ export interface SessionNaming {
 interface AntigravitySummaryMeta {
   title: string;
   cwd: string;
+  agentName: string;
+  parentId: string;
+  parentTitle: string;
 }
 
 interface CachedAntigravitySummaryDb {
@@ -143,17 +146,37 @@ function lookupAntigravitySummaryMeta(filePath: string, sessionId: string): Anti
   let db: Database.Database | null = null;
   try {
     db = new Database(dbPath, { readonly: true, fileMustExist: true, timeout: 150 });
-    const rows = db
-      .prepare("SELECT conversation_id, title, workspace_uris FROM conversation_summaries")
-      .all() as Array<{ conversation_id?: unknown; title?: unknown; workspace_uris?: unknown }>;
-    const byId = new Map<string, AntigravitySummaryMeta>();
+    let rows: Array<{
+      conversation_id?: unknown;
+      title?: unknown;
+      workspace_uris?: unknown;
+      agent_name?: unknown;
+      parent_conversation_id?: unknown;
+    }>;
+    try {
+      rows = db
+        .prepare("SELECT conversation_id, title, workspace_uris, agent_name, parent_conversation_id FROM conversation_summaries")
+        .all() as typeof rows;
+    } catch {
+      rows = db
+        .prepare("SELECT conversation_id, title, workspace_uris FROM conversation_summaries")
+        .all() as typeof rows;
+    }
+    const rawById = new Map<string, { title: string; cwd: string; agentName: string; parentId: string }>();
     for (const row of rows) {
       const id = asString(row.conversation_id).trim();
       if (!id) continue;
-      byId.set(id, {
+      rawById.set(id, {
         title: asString(row.title).trim(),
         cwd: firstWorkspaceFromUris(row.workspace_uris),
+        agentName: asString(row.agent_name).trim(),
+        parentId: asString(row.parent_conversation_id).trim(),
       });
+    }
+    const byId = new Map<string, AntigravitySummaryMeta>();
+    for (const [id, entry] of rawById.entries()) {
+      const parentTitle = entry.parentId ? (rawById.get(entry.parentId)?.title ?? "") : "";
+      byId.set(id, { ...entry, parentTitle });
     }
     antigravitySummaryCache.set(dbPath, { stamp, byId });
     return byId.get(sessionId) ?? null;
@@ -278,6 +301,29 @@ function firstUserPromptTitle(events: NormalizedEvent[]): string {
   return "";
 }
 
+const SYSTEM_MESSAGE_CONTENT_PATTERN = /\[Message\][^\n]*?\bcontent=([\s\S]+)/;
+
+function antigravitySubagentTitle(events: NormalizedEvent[], agMeta: AntigravitySummaryMeta | null): string {
+  let taskSnippet = "";
+  for (const event of events) {
+    if (event.eventKind !== "system" || event.rawType.toUpperCase() !== "SYSTEM_MESSAGE") continue;
+    const rawText = Array.isArray(event.textBlocks) && event.textBlocks.length > 0
+      ? event.textBlocks.join("\n")
+      : event.preview;
+    const match = SYSTEM_MESSAGE_CONTENT_PATTERN.exec(rawText);
+    if (!match?.[1]) continue;
+    const cleaned = cleanSingleLineTitle(match[1]);
+    if (cleaned) {
+      taskSnippet = cleaned;
+      break;
+    }
+  }
+  const rolePrefix = agMeta?.agentName ? cleanSingleLineTitle(agMeta.agentName) : "";
+  const body = taskSnippet || (agMeta?.parentTitle ? cleanSingleLineTitle(agMeta.parentTitle) : "");
+  if (rolePrefix && body) return cleanSingleLineTitle(`${rolePrefix} · ${body}`);
+  return body || rolePrefix;
+}
+
 export function inferSessionNaming(input: {
   agent: AgentKind;
   sourceProfile?: string;
@@ -311,7 +357,11 @@ export function inferSessionNaming(input: {
   const nativeStoreTitle = cleanSingleLineTitle(
     agMeta?.title || sakanaMeta?.name || sakanaMeta?.title || "",
   );
-  const title = nativeEventTitle || nativeStoreTitle || firstUserPromptTitle(events);
+  const title =
+    nativeEventTitle ||
+    nativeStoreTitle ||
+    firstUserPromptTitle(events) ||
+    (agent === "antigravity" ? antigravitySubagentTitle(events, agMeta) : "");
 
   return {
     ...(cwd ? { cwd } : {}),
