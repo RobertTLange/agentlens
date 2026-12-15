@@ -5629,4 +5629,55 @@ describe("App sessions list live motion", () => {
     await waitFor(() => expect(scroller.getAttribute("data-at-latest")).toBe("true"));
     await waitFor(() => expect(panel.className).not.toContain("timeline-strip-has-right-glow"));
   });
+
+  it("groups linked subagents under their master session with rollups, expand/collapse, and search auto-reveal", async () => {
+    tracesById["trace-c"] = {
+      ...tracesById["trace-c"]!,
+      id: "trace-c",
+      sessionId: "sess-master",
+      title: "Master orchestrator",
+      activityStatus: "idle" as const,
+      costEstimateUsd: 0.4,
+      lastEventTs: 50_000,
+    };
+    tracesById["trace-a"] = {
+      ...tracesById["trace-a"]!,
+      id: "trace-a",
+      sessionId: "sess-master",
+      parentTraceId: "trace-c",
+      parentSessionId: "sess-master",
+      subagentRole: "Explore",
+      title: "Inspect cache invalidation",
+      activityStatus: "idle" as const,
+      costEstimateUsd: 0.2,
+      lastEventTs: 49_000,
+    };
+    tracePagesById["trace-c"] = makeTracePageWithEvents(tracesById["trace-c"]!, [makeEvent("m-ev-1", {})]);
+    tracePagesById["trace-a"] = makeTracePageWithEvents(tracesById["trace-a"]!, [makeEvent("s-ev-1", {})]);
+
+    const view = render(<App />);
+    await waitFor(() => expect(document.querySelector('[data-trace-id="trace-c"]')).toBeTruthy());
+
+    // Child is collapsed by default; master displays rolled-up cost ($0.60) and toggle pill.
+    expect(document.querySelector('[data-trace-id="trace-a"]')).toBeNull();
+    const masterRow = document.querySelector('[data-trace-id="trace-c"]')!;
+    expect(masterRow.querySelector(".trace-row-cost")?.textContent).toBe("$0.600");
+    const toggleBtn = view.getByRole("button", { name: "Expand 1 subagent" });
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+
+    // Expanding reveals nested indented child with role badge.
+    fireEvent.click(toggleBtn);
+    const childRow = document.querySelector('[data-trace-id="trace-a"]');
+    expect(childRow).toBeTruthy();
+    expect(childRow?.getAttribute("data-subagent-depth")).toBe("1");
+    expect(childRow?.querySelector(".trace-subagent-role")?.textContent).toContain("Explore");
+
+    // Collapsing hides it again; searching a subagent title matches and surfaces the master.
+    fireEvent.click(view.getByRole("button", { name: "Collapse 1 subagent" }));
+    expect(document.querySelector('[data-trace-id="trace-a"]')).toBeNull();
+
+    const searchBox = view.getByRole("textbox", { name: "Search sessions" });
+    fireEvent.change(searchBox, { target: { value: "cache invalidation" } });
+    await waitFor(() => expect(document.querySelector('[data-trace-id="trace-c"]')).toBeTruthy());
+  });
 });

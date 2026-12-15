@@ -5391,3 +5391,78 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
   border-top: 1px solid var(--line-strong);
   background: var(--panel-head);
 }
+
+/* Subagent grouping in Sessions list */
+.sessions-workspace .trace-row.is-subagent-row {
+  margin-left: calc(var(--subagent-depth, 1) * 16px);
+  border-left: 2px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--surface) 72%, var(--panel));
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.sessions-workspace .trace-row.is-subagent-row.active {
+  background: var(--selected-bg);
+  border-left-color: var(--accent);
+}
+
+.sessions-workspace .trace-subagent-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--selected-ink);
+  font-size: 0.63rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.sessions-workspace .trace-subagent-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--secondary-ink);
+  font-size: 0.64rem;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.sessions-workspace .trace-subagent-toggle:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.sessions-workspace .trace-subagent-toggle.has-running {
+  border-color: color-mix(in srgb, var(--ok) 48%, var(--line));
+  background: color-mix(in srgb, var(--ok) 12%, var(--surface));
+  color: var(--ok);
+}
+
+.sessions-workspace .trace-subagent-running-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ok);
+  flex: 0 0 auto;
+}
+
+.sessions-workspace .trace-subagent-chevron {
+  font-size: 0.62rem;
+  opacity: 0.78;
+}
