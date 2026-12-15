@@ -277,6 +277,32 @@ describe("trace watcher", () => {
       await appendFile(
         transcriptPath,
         [
+          JSON.stringify({
+            type: "message",
+            ts: 1_797_326_700_300,
+            role: "assistant",
+            content: "Checking file",
+            tool_calls: [{ id: "call_read_1", type: "function", function: { name: "read_file", arguments: '{"path":"a.txt"}' } }],
+          }),
+        ].join("\n") + "\n",
+        "utf8",
+      );
+      watcherRef.emit?.(transcriptPath);
+
+      await vi.waitFor(
+        () => {
+          const mid = index.getSummaries().find((item) => item.sessionId === sessionId);
+          expect(mid?.eventCount).toBe(3);
+          expect(mid?.activityStatus).toBe("running");
+        },
+        { timeout: 3_000 },
+      );
+
+      // Incremental append in a later chunk backfills toolName/toolType on role:"tool" result.
+      await appendFile(
+        transcriptPath,
+        [
+          JSON.stringify({ type: "message", ts: 1_797_326_700_400, role: "tool", tool_call_id: "call_read_1", content: "ok", exit_code: 0 }),
           JSON.stringify({ type: "message", ts: 1_797_326_700_500, role: "assistant", content: "pong" }),
           JSON.stringify({
             type: "token_usage",
@@ -295,12 +321,24 @@ describe("trace watcher", () => {
       await vi.waitFor(
         () => {
           const updated = index.getSummaries().find((item) => item.sessionId === sessionId);
-          expect(updated?.eventCount).toBe(3);
+          expect(updated?.eventCount).toBe(6);
           expect(updated?.activityStatus).toBe("idle");
           expect(updated?.modelTokenSharesTop?.[0]?.model).toBe("fugu-max");
+          const detail = index.getSessionDetail(updated!.id);
+          const toolResult = detail?.events.find((e) => e.eventKind === "tool_result" && e.toolCallId === "call_read_1");
+          expect(toolResult?.toolName).toBe("read_file");
+          expect(toolResult?.toolType).toBe("read");
+          expect(toolResult?.tocLabel).toBe("Result: read_file");
         },
         { timeout: 3_000 },
       );
+
+      // Stray .jsonl outside /sessions/ under sakanaHome is ignored on live watch.
+      const strayJsonl = path.join(sakanaHome, "history.jsonl");
+      await writeFile(strayJsonl, '{"display":"not a session"}\n', "utf8");
+      watcherRef.emit?.(strayJsonl);
+      await sleep(150);
+      expect(index.getSummaries().map((s) => s.sessionId)).toEqual([sessionId]);
 
       // Updating model in sessions.db triggers forceReparse and refreshes model attribution.
       db.prepare("UPDATE sessions SET model = 'fugu-max-v2.0', updated_at = 1797326701000 WHERE id = ?").run(sessionId);

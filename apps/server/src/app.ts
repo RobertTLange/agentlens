@@ -557,6 +557,10 @@ function asSessionCwd(value: unknown): string {
 
 export function inferSessionCwd(detail: SessionDetail): string {
   for (const event of detail.events) {
+    if (detail.summary.agent === "sakana") {
+      const sakanaProject = asSessionCwd((event.raw as { _sakanaProject?: unknown })._sakanaProject);
+      if (sakanaProject) return sakanaProject;
+    }
     if (event.rawType !== "session_meta" && event.rawType !== "session") continue;
     const rawRecord = event.raw as { payload?: unknown; cwd?: unknown };
     const rawPayload = rawRecord.payload;
@@ -568,6 +572,13 @@ export function inferSessionCwd(detail: SessionDetail): string {
       cwd = asSessionCwd(rawRecord.cwd);
     }
     if (cwd) return cwd;
+  }
+  if (detail.summary.agent === "sakana") {
+    const normalizedPath = detail.summary.path.replace(/\\/g, "/");
+    const markerIndex = normalizedPath.toLowerCase().lastIndexOf("/.sakana/sessions/");
+    if (markerIndex > 0) {
+      return path.resolve(detail.summary.path.slice(0, markerIndex));
+    }
   }
   return "";
 }
@@ -1049,7 +1060,7 @@ function isSakanaCommand(command: string): boolean {
   const firstBaseName = firstToken.split("/").at(-1) ?? firstToken;
   if (firstBaseName === "sakana" || firstBaseName === "sakanacode" || firstBaseName === "sakana-code") return true;
   if (/\bexec\s+(?:\S*\/)?sakana(?:-?code)?(?:\s|$)/.test(normalized)) return true;
-  if (/sakana\s+code\.app\//.test(normalized)) return true;
+  if (/(?:^|\bexec\s+)(?:[^\s]*\/)?sakana\s+code\.app\/contents\/macos\//.test(normalized)) return true;
   return false;
 }
 
@@ -1953,6 +1964,9 @@ async function resolveSessionProcessPids(
   }
   if (matchedPids.length === 0 && summary.agent === "pi") {
     matchedPids = await findAgentProcessPidsBySessionId(summary.sessionId, "pi", identity, requesterPid);
+  }
+  if (matchedPids.length === 0 && summary.agent === "sakana") {
+    matchedPids = await findAgentProcessPidsBySessionId(summary.sessionId, "sakana", identity, requesterPid);
   }
   if (matchedPids.length === 0 && sessionCwd) {
     matchedPids = await findAgentProjectProcessPids(

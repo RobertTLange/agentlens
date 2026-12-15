@@ -1,8 +1,8 @@
-import { stat } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import path from "node:path";
 import fg from "fast-glob";
 import type { AgentKind, AppConfig, SessionLogDirectoryConfig } from "@agentlens/contracts";
-import { isSakanaEventsSidecarPath, readSakanaSessions, resolveSakanaHome } from "./sakanaStore.js";
+import { isSafeSakanaTranscriptFile, isSakanaEventsSidecarPath, readSakanaSessions, resolveSakanaHome } from "./sakanaStore.js";
 import { expandHome, stableId } from "./utils.js";
 
 export interface DiscoveredTraceFile {
@@ -180,7 +180,7 @@ async function discoverSessionLogDirectories(config: AppConfig): Promise<Discove
   const files: DiscoveredTraceFile[] = [];
   for (const entry of config.sessionLogDirectories) {
     const root = entry.logType === "sakana" ? resolveSakanaHome(entry.directory) : expandHome(entry.directory);
-    const collectMatches = async (includeGlobs: string[]): Promise<string[]> => {
+    const collectMatches = async (includeGlobs: string[], excludeGlobs: string[] = []): Promise<string[]> => {
       if (includeGlobs.length === 0) return [];
       return fg(includeGlobs, {
         cwd: root,
@@ -188,6 +188,7 @@ async function discoverSessionLogDirectories(config: AppConfig): Promise<Discove
         onlyFiles: true,
         dot: true,
         deep: 12,
+        ignore: excludeGlobs,
         suppressErrors: true,
         unique: true,
         followSymbolicLinks: false,
@@ -232,7 +233,7 @@ async function discoverSessionLogDirectories(config: AppConfig): Promise<Discove
       for (const row of indexedRows) {
         sakanaIndexedPaths.add(row.transcriptPath);
       }
-      const directMatches = await collectMatches(includeGlobsForSessionDirectory(root, "sakana"));
+      const directMatches = await collectMatches(includeGlobsForSessionDirectory(root, "sakana"), ["**/*.events.jsonl"]);
       const dedupMatches = new Set<string>(sakanaIndexedPaths);
       for (const directPath of directMatches) {
         dedupMatches.add(path.resolve(directPath));
@@ -251,8 +252,14 @@ async function discoverSessionLogDirectories(config: AppConfig): Promise<Discove
       if (entry.logType === "claude" && isClaudeCompactionSidechainFile(filePath)) {
         continue;
       }
+      if (entry.logType === "sakana" && !isSafeSakanaTranscriptFile(filePath)) {
+        continue;
+      }
       try {
-        const fileStat = await stat(filePath);
+        const fileStat = entry.logType === "sakana" ? await lstat(filePath) : await stat(filePath);
+        if (entry.logType === "sakana" && (fileStat.isSymbolicLink() || !fileStat.isFile())) {
+          continue;
+        }
         const id = stableId([filePath, String(fileStat.dev), String(fileStat.ino)]);
         files.push({
           id,

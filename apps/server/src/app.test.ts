@@ -10,6 +10,7 @@ import type {
   DailyWorkSummaryContent,
   IndexStartupStatus,
   RagTraceSummaryContent,
+  SessionDetail,
 } from "@agentlens/contracts";
 import {
   buildLiveBatchEnvelope,
@@ -1124,16 +1125,47 @@ describe("server api", () => {
       openFileProcesses: [
         { pid: 7101, command: "tail", user: "rob" },
         { pid: 7102, command: "sakana", user: "rob" },
+        { pid: 7103, command: "cat", user: "rob" },
+        { pid: 7104, command: "Sakana Code", user: "rob" },
       ],
       argsByPid: new Map<number, string>([
         [7101, "tail -f /repo/.sakana/sessions/1797326612537-ca301fd0.jsonl"],
         [7102, "/home/rob/.local/bin/sakana --resume 1797326612537-ca301fd0"],
+        [7103, "cat /Applications/Sakana Code.app/Contents/Resources/notes.txt"],
+        [7104, "/Applications/Sakana Code.app/Contents/MacOS/Sakana Code"],
       ]),
       identity: { username: "rob", uid: "501" },
       requesterPid: 1000,
     });
 
     expect(selected).toEqual([7102]);
+
+    const appOnly = selectOpenFileProcessPids({
+      summary: { agent: "sakana", sessionId },
+      openFileProcesses: [
+        { pid: 7103, command: "cat", user: "rob" },
+        { pid: 7104, command: "Sakana Code", user: "rob" },
+      ],
+      argsByPid: new Map<number, string>([
+        [7103, "cat /Applications/Sakana Code.app/Contents/Resources/notes.txt"],
+        [7104, "/Applications/Sakana Code.app/Contents/MacOS/Sakana Code"],
+      ]),
+      identity: { username: "rob", uid: "501" },
+      requesterPid: 1000,
+    });
+    expect(appOnly).toEqual([7104]);
+  });
+
+  it("infers project cwd for sakana sessions from transcript path or metadata", () => {
+    expect(
+      inferSessionCwd({
+        summary: {
+          agent: "sakana",
+          path: "/Users/rob/repo/.sakana/sessions/1797326612537-ca301fd0.jsonl",
+        } as SessionDetail["summary"],
+        events: [],
+      }),
+    ).toBe(path.resolve("/Users/rob/repo"));
   });
 
   it("selects cursor fallback process by matching cursor transcript project key", async () => {

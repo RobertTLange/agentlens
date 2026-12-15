@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { expandHome } from "./utils.js";
@@ -37,20 +37,40 @@ interface CachedSakanaStore {
   byId: Map<string, SakanaSessionRow>;
 }
 
+interface FailedStoreAttempt {
+  stamp: string;
+  untilMs: number;
+}
+
+const SAFE_SESSION_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
+const SQLITE_OPEN_TIMEOUT_MS = 200;
+const FAILURE_COOLDOWN_MS = 1_500;
+
 const storeCache = new Map<string, CachedSakanaStore>();
+const failureCooldownByDbPath = new Map<string, FailedStoreAttempt>();
 
 export function defaultSakanaHome(): string {
   const envHome = process.env.SAKANA_HOME?.trim();
   return envHome ? path.resolve(expandHome(envHome)) : path.resolve(expandHome("~/.sakana"));
 }
 
-export function resolveSakanaHome(directory: string): string {
-  const trimmed = directory.trim();
+export function resolveSakanaPath(input: string): string {
+  const trimmed = input.trim();
   const envHome = process.env.SAKANA_HOME?.trim();
-  if (envHome && (trimmed === "~/.sakana" || trimmed === "~/.sakana/")) {
-    return path.resolve(expandHome(envHome));
+  if (envHome) {
+    if (trimmed === "~/.sakana" || trimmed === "~/.sakana/") {
+      return path.resolve(expandHome(envHome));
+    }
+    if (trimmed.startsWith("~/.sakana/") || trimmed.startsWith("~/.sakana\\")) {
+      const rest = trimmed.slice("~/.sakana/".length);
+      return path.resolve(expandHome(envHome), rest);
+    }
   }
   return path.resolve(expandHome(trimmed));
+}
+
+export function resolveSakanaHome(directory: string): string {
+  return resolveSakanaPath(directory);
 }
 
 export function resolveSakanaDbPath(sakanaHome: string): string {
@@ -59,8 +79,54 @@ export function resolveSakanaDbPath(sakanaHome: string): string {
   return path.join(resolved, "sessions.db");
 }
 
+export function isValidSakanaSessionId(sessionId: string): boolean {
+  if (!sessionId || sessionId === "." || sessionId === "..") return false;
+  if (sessionId.includes("..") || sessionId.includes("/") || sessionId.includes("\\") || sessionId.includes("\0")) {
+    return false;
+  }
+  if (sessionId.toLowerCase().endsWith(".events")) return false;
+  return SAFE_SESSION_ID_PATTERN.test(sessionId);
+}
+
 export function sakanaTranscriptPath(project: string, sessionId: string): string {
   return path.resolve(project, ".sakana", "sessions", `${sessionId}.jsonl`);
+}
+
+function resolveSafeSakanaTranscriptPath(project: string, sessionId: string): string | null {
+  if (!project || project.includes("\0") || !path.isAbsolute(project)) return null;
+  if (!isValidSakanaSessionId(sessionId)) return null;
+  const sessionsDir = path.resolve(project, ".sakana", "sessions");
+  const transcriptPath = path.resolve(sessionsDir, `${sessionId}.jsonl`);
+  if (path.dirname(transcriptPath) !== sessionsDir) return null;
+  return transcriptPath;
+}
+
+export function isRealDirectory(dirPath: string): boolean {
+  try {
+    const info = lstatSync(dirPath);
+    return !info.isSymbolicLink() && info.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeSakanaTranscriptFile(filePath: string): boolean {
+  try {
+    const resolved = path.resolve(filePath);
+    const fileInfo = lstatSync(resolved);
+    if (fileInfo.isSymbolicLink() || !fileInfo.isFile()) return false;
+    const sessionsDir = path.dirname(resolved);
+    if (!isRealDirectory(sessionsDir)) return false;
+    const parentDir = path.dirname(sessionsDir);
+    if (path.basename(parentDir).toLowerCase() === ".sakana" && !isRealDirectory(parentDir)) {
+      return false;
+    }
+    const realFile = realpathSync(resolved);
+    const realDir = realpathSync(sessionsDir);
+    return path.dirname(realFile) === realDir;
+  } catch {
+    return false;
+  }
 }
 
 export function isSakanaDbPath(filePath: string): boolean {
@@ -70,7 +136,7 @@ export function isSakanaDbPath(filePath: string): boolean {
 
 export function isSakanaEventsSidecarPath(filePath: string): boolean {
   const normalized = filePath.replace(/\\/g, "/").toLowerCase();
-  return normalized.includes("/.sakana/sessions/") && normalized.endsWith(".events.jsonl");
+  return normalized.endsWith(".events.jsonl") && /\/sessions\/[^/]+\.events\.jsonl$/.test(normalized);
 }
 
 export function isSakanaSessionTranscriptPath(filePath: string): boolean {
@@ -84,6 +150,7 @@ export function isSakanaSessionTranscriptPath(filePath: string): boolean {
 
 export function clearSakanaStoreCache(): void {
   storeCache.clear();
+  failureCooldownByDbPath.clear();
 }
 
 function statStamp(filePath: string): string {
@@ -103,21 +170,28 @@ function toText(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function loadStore(dbPath: string): CachedSakanaStore | null {
+function loadStore(dbPath: string, options: { bypassCache?: boolean } = {}): CachedSakanaStore | null {
   if (!existsSync(dbPath)) {
     storeCache.delete(dbPath);
+    failureCooldownByDbPath.delete(dbPath);
     return null;
   }
 
   const stamp = `${statStamp(dbPath)}|${statStamp(`${dbPath}-wal`)}`;
   const cached = storeCache.get(dbPath);
-  if (cached && cached.stamp === stamp) {
+  if (!options.bypassCache && cached && cached.stamp === stamp) {
     return cached;
+  }
+
+  const now = Date.now();
+  const failed = failureCooldownByDbPath.get(dbPath);
+  if (!options.bypassCache && failed && failed.stamp === stamp && failed.untilMs > now) {
+    return cached ?? null;
   }
 
   let db: Database.Database | null = null;
   try {
-    db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    db = new Database(dbPath, { readonly: true, fileMustExist: true, timeout: SQLITE_OPEN_TIMEOUT_MS });
     const rawRows = db
       .prepare(
         "SELECT id, project, ui_kind, title, name, model, reasoning_effort, turns, created_at, updated_at FROM sessions ORDER BY updated_at DESC, id DESC",
@@ -131,9 +205,9 @@ function loadStore(dbPath: string): CachedSakanaStore | null {
     for (const raw of rawRows) {
       const id = toText(raw.id);
       const project = toText(raw.project);
-      if (!id || !project) continue;
+      const transcriptPath = resolveSafeSakanaTranscriptPath(project, id);
+      if (!transcriptPath) continue;
 
-      const transcriptPath = sakanaTranscriptPath(project, id);
       const row: SakanaSessionRow = {
         id,
         project: path.resolve(project),
@@ -154,26 +228,31 @@ function loadStore(dbPath: string): CachedSakanaStore | null {
 
     const next: CachedSakanaStore = { stamp, rows, byTranscriptPath, byId };
     storeCache.set(dbPath, next);
+    failureCooldownByDbPath.delete(dbPath);
     return next;
   } catch {
-    return null;
+    failureCooldownByDbPath.set(dbPath, { stamp, untilMs: now + FAILURE_COOLDOWN_MS });
+    return cached ?? null;
   } finally {
     db?.close();
   }
 }
 
-export function readSakanaSessions(sakanaHome: string): SakanaSessionRow[] {
+export function readSakanaSessions(sakanaHome: string, options: { bypassCache?: boolean } = {}): SakanaSessionRow[] {
   const dbPath = resolveSakanaDbPath(sakanaHome);
-  return loadStore(dbPath)?.rows ?? [];
+  return loadStore(dbPath, options)?.rows ?? [];
 }
 
 export function readSakanaSessionDirs(sakanaHome: string): string[] {
-  const dirs = new Set<string>();
+  const seen = new Set<string>();
+  const dirs: string[] = [];
   for (const row of readSakanaSessions(sakanaHome)) {
     const dir = path.dirname(row.transcriptPath);
-    if (existsSync(dir)) dirs.add(dir);
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    if (isRealDirectory(dir)) dirs.push(dir);
   }
-  return Array.from(dirs);
+  return dirs;
 }
 
 export function lookupSakanaSessionMeta(transcriptPath: string, sakanaHomes?: string[]): SakanaSessionRow | null {
@@ -183,14 +262,16 @@ export function lookupSakanaSessionMeta(transcriptPath: string, sakanaHomes?: st
   const checkedDbPaths = new Set<string>();
 
   for (const home of homes) {
-    const dbPath = resolveSakanaDbPath(home);
+    const resolvedHome = resolveSakanaHome(home);
+    const dbPath = resolveSakanaDbPath(resolvedHome);
     if (checkedDbPaths.has(dbPath)) continue;
     checkedDbPaths.add(dbPath);
     const store = loadStore(dbPath);
     if (!store) continue;
     const exact = store.byTranscriptPath.get(resolvedPath);
     if (exact) return exact;
-    if (sessionId) {
+    const directSessionsDir = path.join(resolvedHome, "sessions");
+    if (sessionId && path.dirname(resolvedPath) === directSessionsDir) {
       const byId = store.byId.get(sessionId);
       if (byId) return byId;
     }

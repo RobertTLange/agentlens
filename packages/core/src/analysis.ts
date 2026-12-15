@@ -14,6 +14,7 @@ import type {
   TraceSummary,
 } from "@agentlens/contracts";
 import type { TraceIndex } from "./traceIndex.js";
+import { resolveSakanaPath } from "./sakanaStore.js";
 import { asArray, asRecord, asString, expandHome, nowMs } from "./utils.js";
 
 const AGENT_ORDER: AgentKind[] = ["claude", "codex", "cursor", "opencode", "gemini", "antigravity", "pi", "sakana", "unknown"];
@@ -128,7 +129,7 @@ function normalizeSkillRoots(roots: string[]): string[] {
   const seen = new Set<string>();
   const normalized: string[] = [];
   for (const root of roots) {
-    const expanded = path.resolve(expandHome(root));
+    const expanded = path.resolve(resolveSakanaPath(root));
     if (seen.has(expanded)) continue;
     seen.add(expanded);
     normalized.push(expanded);

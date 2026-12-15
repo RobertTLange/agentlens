@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -8,11 +8,13 @@ import { discoverTraceFiles } from "./discovery.js";
 import {
   clearSakanaStoreCache,
   isSakanaDbPath,
+  isSakanaEventsSidecarPath,
   isSakanaSessionTranscriptPath,
   lookupSakanaSessionMeta,
   readSakanaSessionDirs,
   readSakanaSessions,
   resolveSakanaHome,
+  resolveSakanaPath,
   sakanaTranscriptPath,
 } from "./sakanaStore.js";
 
@@ -134,12 +136,55 @@ describe("sakanaStore and discovery", () => {
 
     process.env.SAKANA_HOME = root;
     expect(resolveSakanaHome("~/.sakana")).toBe(path.resolve(root));
+    expect(resolveSakanaPath("~/.sakana/skills")).toBe(path.join(path.resolve(root), "skills"));
 
     expect(isSakanaDbPath(path.join(root, "sessions.db"))).toBe(true);
     expect(isSakanaDbPath(path.join(root, "sessions.db-wal"))).toBe(true);
     expect(isSakanaDbPath(path.join(root, "other.db"))).toBe(false);
+    expect(isSakanaEventsSidecarPath("/var/lib/custom-home/sessions/123-abcd.events.jsonl")).toBe(true);
     expect(isSakanaSessionTranscriptPath("/tmp/repo/.sakana/sessions/123-abcd.jsonl")).toBe(true);
     expect(isSakanaSessionTranscriptPath("/tmp/repo/.sakana/sessions/123-abcd.events.jsonl")).toBe(false);
     expect(isSakanaSessionTranscriptPath("/tmp/repo/.codex/sessions/123.jsonl")).toBe(false);
+  });
+
+  it("rejects traversal rows, symlinked transcripts, and custom-home .events.jsonl sidecars", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agentlens-sakana-sec-"));
+    const customHome = path.join(root, "custom-sakana-home");
+    const project = path.join(root, "repo");
+    const sessionsDir = path.join(project, ".sakana", "sessions");
+    await mkdir(path.join(customHome, "sessions"), { recursive: true });
+    await mkdir(sessionsDir, { recursive: true });
+
+    const secretFile = path.join(root, "secret.jsonl");
+    await writeFile(secretFile, '{"type":"message","ts":1,"role":"user","content":"secret"}\n', "utf8");
+    const symlinkTranscript = path.join(sessionsDir, "1797326700001-sym00001.jsonl");
+    await symlink(secretFile, symlinkTranscript);
+
+    const validTranscript = path.join(sessionsDir, "1797326700002-ok000002.jsonl");
+    await writeFile(validTranscript, '{"type":"message","ts":2,"role":"user","content":"safe"}\n', "utf8");
+    await writeFile(path.join(customHome, "sessions", "1797326700003-sidecar.events.jsonl"), '{"type":"turn.started"}\n', "utf8");
+
+    createSessionsDb(path.join(customHome, "sessions.db"), [
+      { id: "../../secret", project },
+      { id: "/etc/passwd", project },
+      { id: "1797326700001-sym00001", project },
+      { id: "1797326700002-ok000002", project },
+      { id: "1797326700004-rel", project: "relative/path" },
+    ]);
+
+    const rows = readSakanaSessions(customHome);
+    expect(rows.map((r) => r.id).sort()).toEqual(["1797326700001-sym00001", "1797326700002-ok000002"]);
+
+    const defaults = mergeConfig();
+    const disabledSources = Object.fromEntries(
+      Object.entries(defaults.sources).map(([name, profile]) => [name, { ...profile, enabled: false, roots: [] }]),
+    );
+    const discovered = await discoverTraceFiles(
+      mergeConfig({
+        sessionLogDirectories: [{ directory: customHome, logType: "sakana" }],
+        sources: disabledSources,
+      }),
+    );
+    expect(discovered.map((file) => file.path)).toEqual([path.resolve(validTranscript)]);
   });
 });

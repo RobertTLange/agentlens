@@ -887,7 +887,7 @@ function deriveSakanaMetrics(events: NormalizedEvent[], config: AppConfig): Sess
     });
     addTokenTotals(totals, usageTotals);
 
-    const model = asString(raw._sakanaModel || raw.model) || "<unknown>";
+    const model = asString(raw.model || raw._sakanaModel) || "<unknown>";
     const existing = modelBreakdown.get(model) ?? emptyTokenTotals();
     addTokenTotals(existing, usageTotals);
     modelBreakdown.set(model, existing);
