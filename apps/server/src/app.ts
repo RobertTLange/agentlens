@@ -558,8 +558,11 @@ function asSessionCwd(value: unknown): string {
 export function inferSessionCwd(detail: SessionDetail): string {
   for (const event of detail.events) {
     if (detail.summary.agent === "sakana") {
-      const sakanaProject = asSessionCwd((event.raw as { _sakanaProject?: unknown })._sakanaProject);
-      if (sakanaProject) return sakanaProject;
+      if (event.rawType === "token_usage") {
+        const sakanaProject = asSessionCwd((event.raw as { _sakanaProject?: unknown })._sakanaProject);
+        if (sakanaProject) return sakanaProject;
+      }
+      continue;
     }
     if (event.rawType !== "session_meta" && event.rawType !== "session") continue;
     const rawRecord = event.raw as { payload?: unknown; cwd?: unknown };

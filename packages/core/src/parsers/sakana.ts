@@ -48,10 +48,56 @@ function formatAttachmentSummary(attachments: unknown[]): string {
   return `[attachments: ${names.join(", ")}]`;
 }
 
-const SESSION_TITLE_PRAGMA_PATTERN = /\n*<!--pragma\[@std\/session-title\][\s\S]*?-->\s*/g;
+const SESSION_TITLE_PRAGMA_PREFIX = "<!--pragma[@std/session-title]";
+const SESSION_TITLE_PRAGMA_SUFFIX = "-->";
 
 function cleanAssistantContent(content: string): string {
-  return content.replace(SESSION_TITLE_PRAGMA_PATTERN, "").trim();
+  if (!content.includes(SESSION_TITLE_PRAGMA_PREFIX)) {
+    return content.trim();
+  }
+  let out = "";
+  let cursor = 0;
+  while (cursor < content.length) {
+    const start = content.indexOf(SESSION_TITLE_PRAGMA_PREFIX, cursor);
+    if (start === -1) {
+      out += content.slice(cursor);
+      break;
+    }
+    const end = content.indexOf(SESSION_TITLE_PRAGMA_SUFFIX, start + SESSION_TITLE_PRAGMA_PREFIX.length);
+    if (end === -1) {
+      out += content.slice(cursor);
+      break;
+    }
+    let beforeEnd = start;
+    while (beforeEnd > cursor && content[beforeEnd - 1] === "\n") {
+      beforeEnd -= 1;
+    }
+    out += content.slice(cursor, beforeEnd);
+    let afterEnd = end + SESSION_TITLE_PRAGMA_SUFFIX.length;
+    while (afterEnd < content.length && /\s/.test(content[afterEnd] ?? "")) {
+      afterEnd += 1;
+    }
+    cursor = afterEnd;
+  }
+  return out.trim();
+}
+
+function sanitizeRawRow(row: Record<string, unknown>): Record<string, unknown> {
+  let hasReservedKey = false;
+  for (const key of Object.keys(row)) {
+    if (key.startsWith("_sakana")) {
+      hasReservedKey = true;
+      break;
+    }
+  }
+  if (!hasReservedKey) return row;
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (!key.startsWith("_sakana")) {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
 }
 
 function enrichRawWithMeta(row: Record<string, unknown>, meta: SakanaSessionRow | null): Record<string, unknown> {
@@ -118,7 +164,7 @@ export class SakanaParser implements TraceParser {
     };
 
     for (const row of rows) {
-      const value = row.value;
+      const value = sanitizeRawRow(row.value);
       const rawType = asString(value.type).trim().toLowerCase();
       const timestampMs = parseEpochMs(value.ts) ?? guessTimestamp(value);
       const rowOffset = row.offset;

@@ -7,12 +7,16 @@ import { mergeConfig } from "./config.js";
 import { discoverTraceFiles } from "./discovery.js";
 import {
   clearSakanaStoreCache,
+  isSafeSakanaSessionDir,
   isSakanaDbPath,
   isSakanaEventsSidecarPath,
   isSakanaSessionTranscriptPath,
+  isValidSakanaSessionId,
   lookupSakanaSessionMeta,
   readSakanaSessionDirs,
   readSakanaSessions,
+  readSakanaSessionsWithStatus,
+  resolveSakanaDbPath,
   resolveSakanaHome,
   resolveSakanaPath,
   sakanaTranscriptPath,
@@ -186,5 +190,97 @@ describe("sakanaStore and discovery", () => {
       }),
     );
     expect(discovered.map((file) => file.path)).toEqual([path.resolve(validTranscript)]);
+  });
+
+  it("enforces symlink guards and sessions.db workspace discovery in sources.sakana_sessions", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agentlens-sakana-prof-"));
+    const sakanaHome = path.join(root, ".sakana");
+    const outsideSessions = path.join(root, "outside-sessions");
+    const project = path.join(root, "repo");
+    const symlinkDotSakanaTarget = path.join(root, "escaped-dot-sakana");
+    const projectSymlinkParent = path.join(root, "repo-sym-parent");
+
+    await mkdir(sakanaHome, { recursive: true });
+    await mkdir(outsideSessions, { recursive: true });
+    await mkdir(path.join(project, ".sakana", "sessions"), { recursive: true });
+    await mkdir(path.join(symlinkDotSakanaTarget, "sessions"), { recursive: true });
+    await mkdir(projectSymlinkParent, { recursive: true });
+
+    // Symlinked <sakanaHome>/sessions and symlinked <project>/.sakana must both be rejected.
+    await symlink(outsideSessions, path.join(sakanaHome, "sessions"));
+    await symlink(symlinkDotSakanaTarget, path.join(projectSymlinkParent, ".sakana"));
+
+    await writeFile(path.join(outsideSessions, "1797326800001-escaped1.jsonl"), '{"type":"message","ts":1,"role":"user","content":"escaped"}\n', "utf8");
+    const validTranscript = sakanaTranscriptPath(project, "1797326800002-valid001");
+    await writeFile(validTranscript, '{"type":"message","ts":2,"role":"user","content":"ok"}\n', "utf8");
+    const escapedParentTranscript = path.join(symlinkDotSakanaTarget, "sessions", "1797326800003-parent1.jsonl");
+    await writeFile(escapedParentTranscript, '{"type":"message","ts":3,"role":"user","content":"escaped parent"}\n', "utf8");
+
+    createSessionsDb(path.join(sakanaHome, "sessions.db"), [
+      { id: "1797326800002-valid001", project },
+      { id: "1797326800003-parent1", project: projectSymlinkParent },
+    ]);
+
+    expect(isSafeSakanaSessionDir(path.join(projectSymlinkParent, ".sakana", "sessions"))).toBe(false);
+    expect(readSakanaSessionDirs(sakanaHome)).toEqual([path.join(project, ".sakana", "sessions")]);
+
+    const defaults = mergeConfig();
+    const disabledSources = Object.fromEntries(
+      Object.entries(defaults.sources).map(([name, profile]) => [name, { ...profile, enabled: false, roots: [] }]),
+    );
+    const discovered = await discoverTraceFiles(
+      mergeConfig({
+        sessionLogDirectories: [],
+        sources: {
+          ...disabledSources,
+          sakana_sessions: {
+            ...defaults.sources.sakana_sessions!,
+            enabled: true,
+            roots: [sakanaHome],
+          },
+        },
+      }),
+    );
+
+    expect(discovered.map((file) => file.path)).toEqual([path.resolve(validTranscript)]);
+    expect(discovered[0]?.sakanaHome).toBe(path.resolve(sakanaHome));
+  });
+
+  it("normalizes /sessions roots, supports direct byId fallback, enforces cooldown and dir limits", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agentlens-sakana-norm-"));
+    const sakanaHome = path.join(root, ".sakana");
+    const directSessionsDir = path.join(sakanaHome, "sessions");
+    const projectA = path.join(root, "proj-a");
+    const projectB = path.join(root, "proj-b");
+    await mkdir(directSessionsDir, { recursive: true });
+    await mkdir(path.join(projectA, ".sakana", "sessions"), { recursive: true });
+    await mkdir(path.join(projectB, ".sakana", "sessions"), { recursive: true });
+
+    const sessionId = "1797326900001-direct01";
+    const directFile = path.join(directSessionsDir, `${sessionId}.jsonl`);
+    await writeFile(directFile, '{"type":"message","ts":1,"role":"user","content":"direct"}\n', "utf8");
+
+    createSessionsDb(path.join(sakanaHome, "sessions.db"), [
+      { id: sessionId, project: projectA, model: "fugu-max-v2.0", updatedAt: 200 },
+      { id: "1797326900002-older002", project: projectB, model: "fugu-max", updatedAt: 100 },
+    ]);
+
+    expect(isValidSakanaSessionId("abc.events")).toBe(false);
+    expect(resolveSakanaDbPath(directSessionsDir)).toBe(path.join(sakanaHome, "sessions.db"));
+    expect(lookupSakanaSessionMeta(directFile, [directSessionsDir])?.model).toBe("fugu-max-v2.0");
+
+    // Cap watched dirs by recency (updated_at DESC).
+    expect(readSakanaSessionDirs(sakanaHome, { limit: 1 })).toEqual([path.join(projectA, ".sakana", "sessions")]);
+
+    // Corrupting the DB triggers cooldown while retaining the last good cache and signaling failure.
+    await writeFile(path.join(sakanaHome, "sessions.db"), "corrupt-bytes", "utf8");
+    const failedRead = readSakanaSessionsWithStatus(sakanaHome, { bypassCache: true });
+    expect(failedRead.failed).toBe(true);
+    expect(failedRead.fromCache).toBe(true);
+    expect(failedRead.rows).toHaveLength(2);
+    // Subsequent bypassCache calls within cooldown return cached rows immediately without re-opening.
+    const cooledRead = readSakanaSessionsWithStatus(sakanaHome, { bypassCache: true });
+    expect(cooledRead.failed).toBe(true);
+    expect(cooledRead.fromCache).toBe(true);
   });
 });

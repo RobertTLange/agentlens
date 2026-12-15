@@ -293,4 +293,73 @@ describe("SakanaParser and metrics", () => {
     // fugu-max-v1.0: 0.15M * $2.00 + 0.15M * $0.25 + 0.02M * $6.00 = $0.30 + $0.0375 + $0.12 = $0.4575
     expect(metrics.costEstimateUsd).toBeCloseTo(0.4575, 6);
   });
+
+  it("strips untrusted _sakana* fields, handles pragma cleaning linearly, and covers metrics edge cases", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agentlens-sakana-edge-"));
+    const sakanaHome = path.join(root, ".sakana");
+    const project = path.join(root, "repo");
+    const sessionId = "1797326699000-edge0001";
+    await mkdir(sakanaHome, { recursive: true });
+    await mkdir(path.join(project, ".sakana", "sessions"), { recursive: true });
+
+    const transcriptPath = sakanaTranscriptPath(project, sessionId);
+    const longNewlines = `${"\n".repeat(60_000)}Done`;
+    const jsonl = [
+      JSON.stringify({
+        type: "message",
+        ts: 1_797_326_699_100,
+        role: "assistant",
+        content: longNewlines,
+        _sakanaProject: "/spoofed/project",
+        _sakanaModel: "spoofed-model",
+      }),
+      JSON.stringify({
+        type: "message",
+        ts: 1_797_326_699_200,
+        role: "assistant",
+        content: 'Part A\n\n<!--pragma[@std/session-title] {"title":"One"}-->\nPart B',
+      }),
+    ].join("\n");
+
+    const parser = new SakanaParser();
+    const startMs = Date.now();
+    const parsed = parser.parse(makeFile(transcriptPath, sakanaHome), jsonl);
+    expect(Date.now() - startMs).toBeLessThan(1_000);
+
+    expect(parsed.events[0]?.textBlocks).toEqual(["Done"]);
+    expect(parsed.events[0]?.raw._sakanaProject).toBeUndefined();
+    expect(parsed.events[0]?.raw._sakanaModel).toBeUndefined();
+    expect(parsed.events[1]?.textBlocks).toEqual(["Part APart B"]);
+
+    // No token_usage rows -> costEstimateUsd is null.
+    const config = mergeConfig();
+    const noUsageMetrics = deriveSessionMetrics(parsed.events, "sakana", config);
+    expect(noUsageMetrics.costEstimateUsd).toBeNull();
+    expect(noUsageMetrics.contextWindowPct).toBeNull();
+
+    // Unknown model & missing context_window + clamped cached > input.
+    const unknownUsageJsonl = JSON.stringify({
+      type: "token_usage",
+      ts: 1_797_326_699_300,
+      context_tokens: 50_000,
+      total_input_tokens: 10_000,
+      total_output_tokens: 2_000,
+      total_cached_input_tokens: 25_000,
+      _sakanaModel: "spoofed-model",
+    });
+    const unknownParsed = parser.parse(makeFile(transcriptPath, sakanaHome), unknownUsageJsonl);
+    const unknownMetrics = deriveSessionMetrics(unknownParsed.events, "sakana", config);
+    expect(unknownMetrics.modelTokenSharesTop[0]?.model).toBe("<unknown>");
+    expect(unknownMetrics.costEstimateUsd).toBeNull();
+    expect(unknownMetrics.tokenTotals.cachedReadTokens).toBe(10_000);
+    expect(unknownMetrics.tokenTotals.inputTokens).toBe(0);
+
+    // Known model without context_window falls back to configured Fugu 1M context window.
+    seedSakanaDb(sakanaHome, sessionId, project, "fugu-max");
+    clearSakanaStoreCache();
+    const knownParsed = parser.parse(makeFile(transcriptPath, sakanaHome), unknownUsageJsonl);
+    const knownMetrics = deriveSessionMetrics(knownParsed.events, "sakana", config);
+    expect(knownMetrics.contextWindowPct).toBeCloseTo(5, 5);
+    expect(knownMetrics.costEstimateUsd).not.toBeNull();
+  });
 });

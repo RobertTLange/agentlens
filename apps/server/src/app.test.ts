@@ -1156,7 +1156,7 @@ describe("server api", () => {
     expect(appOnly).toEqual([7104]);
   });
 
-  it("infers project cwd for sakana sessions from transcript path or metadata", () => {
+  it("infers project cwd for sakana sessions from trusted token_usage metadata or transcript path", () => {
     expect(
       inferSessionCwd({
         summary: {
@@ -1166,6 +1166,26 @@ describe("server api", () => {
         events: [],
       }),
     ).toBe(path.resolve("/Users/rob/repo"));
+
+    // Direct ~/.sakana/sessions transcript uses trusted token_usage _sakanaProject, ignoring non-token_usage rows.
+    expect(
+      inferSessionCwd({
+        summary: {
+          agent: "sakana",
+          path: "/Users/rob/.sakana/sessions/1797326612537-ca301fd0.jsonl",
+        } as SessionDetail["summary"],
+        events: [
+          {
+            rawType: "message",
+            raw: { _sakanaProject: "/spoofed/other-repo" },
+          } as unknown as SessionDetail["events"][number],
+          {
+            rawType: "token_usage",
+            raw: { _sakanaProject: "/Users/rob/real-repo" },
+          } as unknown as SessionDetail["events"][number],
+        ],
+      }),
+    ).toBe("/Users/rob/real-repo");
   });
 
   it("selects cursor fallback process by matching cursor transcript project key", async () => {
@@ -2918,5 +2938,69 @@ describe("server api", () => {
     expect(response.body).toContain("trace-file-deep-link");
 
     await server.close();
+  });
+
+  it("filters traces and analysis endpoints by agent=sakana", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agentlens-server-sakana-"));
+    const sakanaSessions = path.join(root, ".sakana", "sessions");
+    await mkdir(sakanaSessions, { recursive: true });
+    await writeFile(
+      path.join(sakanaSessions, "1797326612537-srv00001.jsonl"),
+      [
+        JSON.stringify({ type: "message", ts: 1_797_326_612_537, role: "user", content: "hello sakana" }),
+        JSON.stringify({
+          type: "message",
+          ts: 1_797_326_612_600,
+          role: "assistant",
+          content: "reading skill",
+          tool_calls: [{ id: "c1", type: "function", function: { name: "read_skill", arguments: '{"id":"clean-code"}' } }],
+        }),
+      ].join("\n"),
+      "utf8",
+    );
+
+    const defaults = mergeConfig();
+    const disabledSources = Object.fromEntries(
+      Object.entries(defaults.sources).map(([name, profile]) => [name, { ...profile, enabled: false, roots: [] }]),
+    );
+    const config = mergeConfig({
+      sessionLogDirectories: [{ directory: path.join(root, ".sakana"), logType: "sakana" }],
+      sources: disabledSources,
+      analysis: {
+        skillRoots: [path.join(root, ".sakana", "skills")],
+        cachePath: path.join(root, "analysis-cache.json"),
+      },
+      rag: {
+        dbPath: path.join(root, "rag.db"),
+        daemonPidPath: path.join(root, "rag.pid"),
+        daemonLogPath: path.join(root, "rag.log"),
+        embeddingBackend: "disabled",
+      },
+    });
+    const configPath = path.join(root, "config.toml");
+    await saveConfig(config, configPath);
+    const index = new TraceIndex(config);
+    await index.refresh();
+
+    const server = await createServer({ traceIndex: index, configPath, enableStatic: false });
+    try {
+      const tracesRes = await server.inject({ method: "GET", url: "/api/traces?agent=sakana" });
+      expect(tracesRes.statusCode).toBe(200);
+      const tracesPayload = tracesRes.json() as { traces: Array<{ agent: string }> };
+      expect(tracesPayload.traces).toHaveLength(1);
+      expect(tracesPayload.traces[0]?.agent).toBe("sakana");
+
+      const analysisRes = await server.inject({ method: "GET", url: "/api/analysis?agent=sakana" });
+      expect(analysisRes.statusCode).toBe(200);
+      expect(analysisRes.json()).toMatchObject({
+        summary: {
+          traceCount: 1,
+          supportedTraceCount: 1,
+          totalSkillCount: 1,
+        },
+      });
+    } finally {
+      await server.close();
+    }
   });
 });

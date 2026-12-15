@@ -1,8 +1,14 @@
-import { lstat, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import fg from "fast-glob";
 import type { AgentKind, AppConfig, SessionLogDirectoryConfig } from "@agentlens/contracts";
-import { isSafeSakanaTranscriptFile, isSakanaEventsSidecarPath, readSakanaSessions, resolveSakanaHome } from "./sakanaStore.js";
+import {
+  isSakanaEventsSidecarPath,
+  normalizeSakanaStoreHome,
+  readSakanaSessions,
+  resolveSakanaHome,
+  statSafeSakanaTranscriptFile,
+} from "./sakanaStore.js";
 import { expandHome, stableId } from "./utils.js";
 
 export interface DiscoveredTraceFile {
@@ -72,9 +78,11 @@ async function discoverProfile(config: AppConfig, profileName: string): Promise<
   }
 
   const files: DiscoveredTraceFile[] = [];
+  const agentHint = profile.agentHint ?? "unknown";
   for (const rootRaw of profile.roots) {
-    const root = profile.agentHint === "sakana" ? resolveSakanaHome(rootRaw) : expandHome(rootRaw);
-    const matches = await fg(profile.includeGlobs, {
+    const root = agentHint === "sakana" ? resolveSakanaHome(rootRaw) : expandHome(rootRaw);
+    const sakanaStoreHome = agentHint === "sakana" ? normalizeSakanaStoreHome(root) : undefined;
+    const globMatches = await fg(profile.includeGlobs, {
       cwd: root,
       absolute: true,
       onlyFiles: true,
@@ -86,21 +94,34 @@ async function discoverProfile(config: AppConfig, profileName: string): Promise<
       followSymbolicLinks: false,
     });
 
+    const matches = (() => {
+      if (agentHint !== "sakana" || !sakanaStoreHome) return globMatches;
+      const dedupMatches = new Set<string>();
+      for (const row of readSakanaSessions(sakanaStoreHome)) {
+        dedupMatches.add(row.transcriptPath);
+      }
+      for (const directPath of globMatches) {
+        dedupMatches.add(path.resolve(directPath));
+      }
+      return Array.from(dedupMatches);
+    })();
+
     for (const filePath of matches) {
       if (isInternalAgentLensTracePath(filePath)) continue;
       if (isAntigravityTranscriptFullPath(filePath)) continue;
       if (isSakanaEventsSidecarPath(filePath)) continue;
       try {
-        const fileStat = await stat(filePath);
-        const id = stableId([filePath, String(fileStat.dev), String(fileStat.ino)]);
-        const agentHint = profile.agentHint ?? "unknown";
+        const fileStat = agentHint === "sakana" ? await statSafeSakanaTranscriptFile(filePath) : await stat(filePath);
+        if (!fileStat) continue;
+        const resolvedPath = path.resolve(filePath);
+        const id = stableId([resolvedPath, String(fileStat.dev), String(fileStat.ino)]);
         files.push({
           id,
-          path: path.resolve(filePath),
+          path: resolvedPath,
           sourceProfile: profileName,
           agentHint,
           ...(agentHint !== "unknown" ? { parserHint: agentHint } : {}),
-          ...(agentHint === "sakana" ? { sakanaHome: root } : {}),
+          ...(agentHint === "sakana" && sakanaStoreHome ? { sakanaHome: sakanaStoreHome } : {}),
           sizeBytes: fileStat.size,
           mtimeMs: fileStat.mtimeMs,
           ino: Number(fileStat.ino),
@@ -197,6 +218,7 @@ async function discoverSessionLogDirectories(config: AppConfig): Promise<Discove
 
     let matches: string[] = [];
     const sakanaIndexedPaths = new Set<string>();
+    const sakanaStoreHome = entry.logType === "sakana" ? normalizeSakanaStoreHome(root) : undefined;
     if (entry.logType === "opencode") {
       const sessionGlobs = (() => {
         if (hasPathSegment(root, "storage")) {
@@ -229,7 +251,7 @@ async function discoverSessionLogDirectories(config: AppConfig): Promise<Discove
 
       matches = [...sessionMatches, ...filteredSessionDiffMatches];
     } else if (entry.logType === "sakana") {
-      const indexedRows = readSakanaSessions(root);
+      const indexedRows = readSakanaSessions(sakanaStoreHome ?? root);
       for (const row of indexedRows) {
         sakanaIndexedPaths.add(row.transcriptPath);
       }
@@ -252,22 +274,18 @@ async function discoverSessionLogDirectories(config: AppConfig): Promise<Discove
       if (entry.logType === "claude" && isClaudeCompactionSidechainFile(filePath)) {
         continue;
       }
-      if (entry.logType === "sakana" && !isSafeSakanaTranscriptFile(filePath)) {
-        continue;
-      }
       try {
-        const fileStat = entry.logType === "sakana" ? await lstat(filePath) : await stat(filePath);
-        if (entry.logType === "sakana" && (fileStat.isSymbolicLink() || !fileStat.isFile())) {
-          continue;
-        }
-        const id = stableId([filePath, String(fileStat.dev), String(fileStat.ino)]);
+        const fileStat = entry.logType === "sakana" ? await statSafeSakanaTranscriptFile(filePath) : await stat(filePath);
+        if (!fileStat) continue;
+        const resolvedPath = path.resolve(filePath);
+        const id = stableId([resolvedPath, String(fileStat.dev), String(fileStat.ino)]);
         files.push({
           id,
-          path: path.resolve(filePath),
+          path: resolvedPath,
           sourceProfile: "session_log",
           agentHint: entry.logType,
           parserHint: entry.logType,
-          ...(entry.logType === "sakana" ? { sakanaHome: root } : {}),
+          ...(entry.logType === "sakana" && sakanaStoreHome ? { sakanaHome: sakanaStoreHome } : {}),
           sizeBytes: fileStat.size,
           mtimeMs: fileStat.mtimeMs,
           ino: Number(fileStat.ino),
