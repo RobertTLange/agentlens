@@ -159,8 +159,8 @@ function TraceTreeComponent({
     }
     return [...roots].reverse().find(root => root.loopNumber == null && root.children.length)?.event.eventId ?? null;
   }, [hasNonLoopRootGroup, roots, selectedEventId]);
-  const [openGroupId, setOpenGroupId] = useState<string | null | undefined>(undefined);
-  const openGroup = openGroupId === undefined ? preferredGroup : openGroupId;
+  const [openGroupId, setOpenGroupId] = useState<string | null>(null);
+  const openGroup = openGroupId;
   const [branchOverrides, setBranchOverrides] = useState<Map<string, boolean>>(new Map());
   const hasSearchQuery = query.trim().length > 0;
   const isCollapsed = (node: TraceTreeNode, depth: number): boolean => {
@@ -266,7 +266,7 @@ function TraceTreeComponent({
         <input type="search" className="search trace-tree-search" aria-label="Search trace tree" placeholder="Search traces, tools, or models" value={query} onChange={event => {
           setQuery(event.target.value);
           setBranchOverrides(new Map());
-          setOpenGroupId(undefined);
+          setOpenGroupId(null);
           setLimit(ROW_STEP);
           if (scrollRef.current) scrollRef.current.scrollTop = 0;
         }} />
@@ -344,7 +344,7 @@ function TraceTreeComponent({
                   : null
               : null;
             return (
-            <li key={event.eventId} data-tree-event-id={event.eventId} className={`trace-tree-row ${depth > 0 ? "nested" : ""} ${event.eventId === selectedEventId ? "active" : ""} ${event.hasError ? "has-error" : ""}`} style={{ paddingLeft: `${Math.min(depth, 8) * 16 + 2}px`, "--tree-indent": `${Math.min(depth, 8) * 16}px` } as CSSProperties}>
+            <li key={event.eventId} data-tree-event-id={event.eventId} className={`trace-tree-row ${depth > 0 ? "nested" : ""} ${event.eventId === selectedEventId ? "active" : ""} ${event.hasError ? "has-error" : ""}`} style={{ marginLeft: `${Math.min(depth, 8) * 16}px`, "--tree-indent": `${Math.min(depth, 8) * 16}px` } as CSSProperties}>
               {children.length ? (
                 <button type="button" className="trace-tree-toggle" aria-label={`${nodeCollapsed ? "Expand" : "Collapse"} branch #${event.index}`} aria-expanded={!nodeCollapsed} onClick={() => {
                   if (depth === 0 && loopNumber == null) {

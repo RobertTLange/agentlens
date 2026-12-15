@@ -4711,7 +4711,7 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 .trace-tree-scroll { overflow: auto; min-height: 0; flex: 1; padding: 10px; }
 .trace-tree-list { list-style: none; margin: 0; padding: 0; }
 .trace-tree-row { position: relative; display: flex; align-items: center; padding: 0 6px 0 2px; margin-bottom: 3px; border-radius: 6px; min-width: 0; min-height: 38px; }
-.trace-tree-row.nested::before { content: ""; position: absolute; left: calc(var(--tree-indent) - 8px); top: -3px; width: 8px; height: calc(50% + 3px); border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); pointer-events: none; }
+.trace-tree-row.nested::before { content: ""; position: absolute; left: -10px; top: -6px; width: 10px; height: calc(50% + 6px); border-left: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); border-bottom-left-radius: 5px; pointer-events: none; }
 .trace-tree-row:hover { background: var(--surface); }
 .trace-tree-row.active { background: var(--trace-selected-bg); }
 .trace-tree-row.has-error { border-left: 2.5px solid var(--danger); background: color-mix(in srgb, var(--danger) 5%, transparent); }
