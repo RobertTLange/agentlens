@@ -112,4 +112,37 @@ describe("pricingSync", () => {
     expect(merged.modelRates.find((rate) => rate.model === "gpt-6.1-sol")?.inputPer1MUsd).toBe(2);
     expect(merged.contextWindows.some((entry) => entry.model === "gpt-5.2-codex")).toBe(true);
   });
+
+  it("includes Sakana Fugu fallback rates and 1M context windows when absent from models.dev", () => {
+    const catalog = buildPricingCatalog({});
+    const fuguMax = catalog.modelRates.find((rate) => rate.model === "fugu-max");
+    const fuguV1 = catalog.modelRates.find((rate) => rate.model === "sakana/fugu-max-v1.0");
+    expect(fuguMax).toMatchObject({
+      inputPer1MUsd: 1,
+      cachedReadPer1MUsd: 0.1,
+      outputPer1MUsd: 4.5,
+      contextWindowTokens: 1_000_000,
+    });
+    expect(fuguV1).toMatchObject({
+      inputPer1MUsd: 2,
+      cachedReadPer1MUsd: 0.25,
+      outputPer1MUsd: 6,
+      contextWindowTokens: 1_000_000,
+    });
+    expect(catalog.contextWindows.find((entry) => entry.model === "fugu-ultra-v2.0")?.contextWindowTokens).toBe(1_000_000);
+
+    // Upstream models.dev sakana entries take precedence over local fallbacks.
+    const upstream = buildPricingCatalog({
+      sakana: {
+        models: {
+          "fugu-max": { cost: { input: 0.5, output: 2.5, cache_read: 0.05 }, limit: { context: 2_000_000 } },
+        },
+      },
+    });
+    expect(upstream.modelRates.find((rate) => rate.model === "fugu-max")).toMatchObject({
+      inputPer1MUsd: 0.5,
+      outputPer1MUsd: 2.5,
+      contextWindowTokens: 2_000_000,
+    });
+  });
 });

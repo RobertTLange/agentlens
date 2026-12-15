@@ -838,6 +838,104 @@ function derivePiMetrics(events: NormalizedEvent[], config: AppConfig): SessionM
   };
 }
 
+function deriveSakanaMetrics(events: NormalizedEvent[], config: AppConfig): SessionMetrics {
+  const resolveWindow = contextWindowResolver(config);
+  const totals = emptyTokenTotals();
+  const modelBreakdown = new Map<string, TokenTotals>();
+  let maxContextPct: number | null = null;
+  let costTotal = 0;
+  let costKnown = config.cost.enabled;
+  let hasUsageRow = false;
+  const seenRows = new Set<Record<string, unknown>>();
+  const usagePoints: SessionUsagePoint[] = [];
+
+  let prevCumulative: { input: number; output: number; cached: number } | null = null;
+
+  for (const event of events) {
+    const raw = asRecord(event.raw);
+    if (seenRows.has(raw)) continue;
+    seenRows.add(raw);
+
+    if (asString(raw.type).toLowerCase() !== "token_usage") continue;
+    hasUsageRow = true;
+
+    const totalInput = Math.max(0, toNumber(raw.total_input_tokens));
+    const totalOutput = Math.max(0, toNumber(raw.total_output_tokens));
+    const totalCached = Math.max(0, toNumber(raw.total_cached_input_tokens));
+    const contextTokens = Math.max(0, toNumber(raw.context_tokens));
+    const contextWindowFromRow = Math.max(0, toNumber(raw.context_window));
+
+    // Sakana's TokenCounter resets to 0 on session resume, so drops start a new cumulative run.
+    const resetDetected =
+      prevCumulative !== null &&
+      (totalInput < prevCumulative.input || totalOutput < prevCumulative.output || totalCached < prevCumulative.cached);
+
+    const deltaInput = prevCumulative === null || resetDetected ? totalInput : Math.max(0, totalInput - prevCumulative.input);
+    const deltaOutput = prevCumulative === null || resetDetected ? totalOutput : Math.max(0, totalOutput - prevCumulative.output);
+    const deltaCachedRaw =
+      prevCumulative === null || resetDetected ? totalCached : Math.max(0, totalCached - prevCumulative.cached);
+    const deltaCached = Math.min(deltaCachedRaw, deltaInput);
+    const billableInput = Math.max(0, deltaInput - deltaCached);
+    prevCumulative = { input: totalInput, output: totalOutput, cached: totalCached };
+
+    const usageTotals = finalizeTokenTotals({
+      ...emptyTokenTotals(),
+      inputTokens: billableInput,
+      cachedReadTokens: deltaCached,
+      outputTokens: deltaOutput,
+      totalTokens: deltaInput + deltaOutput,
+    });
+    addTokenTotals(totals, usageTotals);
+
+    const model = asString(raw._sakanaModel || raw.model) || "<unknown>";
+    const existing = modelBreakdown.get(model) ?? emptyTokenTotals();
+    addTokenTotals(existing, usageTotals);
+    modelBreakdown.set(model, existing);
+
+    const window = contextWindowFromRow > 0 ? contextWindowFromRow : resolveWindow(model);
+    if (window > 0 && contextTokens > 0) {
+      const pct = (contextTokens / window) * 100;
+      maxContextPct = maxContextPct === null ? pct : Math.max(maxContextPct, pct);
+    }
+
+    const cost = estimateUsageCost(
+      {
+        model,
+        promptTokens: contextTokens > 0 ? contextTokens : deltaInput,
+        inputTokens: billableInput,
+        cachedReadTokens: deltaCached,
+        cachedCreateTokens: 0,
+        outputTokens: deltaOutput,
+        reasoningOutputTokens: 0,
+      },
+      config.cost,
+    );
+    if (cost === null) {
+      costKnown = false;
+    } else {
+      costTotal += cost;
+    }
+    const usagePoint = usagePointFromTotals(event, "sakana", model, usageTotals, cost);
+    if (usagePoint) usagePoints.push(usagePoint);
+  }
+
+  for (const [model, modelTotals] of modelBreakdown) {
+    modelBreakdown.set(model, finalizeTokenTotals(modelTotals));
+  }
+
+  return {
+    tokenTotals: finalizeTokenTotals(totals),
+    modelTokenSharesTop: buildTopModelShares(
+      new Map([...modelBreakdown.entries()].map(([model, modelTotals]) => [model, modelTotals.totalTokens] as const)),
+      config.traceInspector.topModelCount,
+    ),
+    modelTokenSharesEstimated: false,
+    contextWindowPct: maxContextPct,
+    costEstimateUsd: hasUsageRow ? finalizeCostTotal(costKnown, costTotal) : null,
+    usagePoints,
+  };
+}
+
 export function deriveSessionMetrics(events: NormalizedEvent[], agent: AgentKind, config: AppConfig): SessionMetrics {
   if (agent === "claude") return deriveClaudeMetrics(events, config);
   if (agent === "codex") return deriveCodexMetrics(events, config);
@@ -846,6 +944,7 @@ export function deriveSessionMetrics(events: NormalizedEvent[], agent: AgentKind
   if (agent === "gemini") return deriveGeminiMetrics(events, config);
   if (agent === "antigravity") return deriveAntigravityMetrics(events, config);
   if (agent === "pi") return derivePiMetrics(events, config);
+  if (agent === "sakana") return deriveSakanaMetrics(events, config);
   return {
     tokenTotals: emptyTokenTotals(),
     modelTokenSharesTop: [],

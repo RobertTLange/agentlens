@@ -1,6 +1,7 @@
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import type { AppConfig, SessionLogDirectoryConfig } from "@agentlens/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { mergeConfig } from "../config.js";
@@ -206,7 +207,115 @@ describe("trace watcher", () => {
   it("reports only trace file types outside agentlens's own runs", () => {
     expect(isTraceCandidatePath("/logs/transcript.jsonl")).toBe(true);
     expect(isTraceCandidatePath("/logs/session.JSON")).toBe(true);
+    expect(isTraceCandidatePath("/home/user/.sakana/sessions.db")).toBe(true);
+    expect(isTraceCandidatePath("/home/user/.sakana/sessions.db-wal")).toBe(true);
     expect(isTraceCandidatePath("/logs/conversation.db")).toBe(false);
     expect(isTraceCandidatePath("/tmp/agentlens-rag-1/session.jsonl")).toBe(false);
+  });
+
+  it("discovers new Sakana Code workspace sessions live via sessions.db and streams appends", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agentlens-live-sakana-"));
+    const sakanaHome = path.join(root, ".sakana");
+    const project = path.join(root, "my-project");
+    await mkdir(sakanaHome, { recursive: true });
+    const dbPath = path.join(sakanaHome, "sessions.db");
+    const db = new Database(dbPath);
+    db.pragma("journal_mode = WAL");
+    db.exec(`
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY,
+        project TEXT NOT NULL,
+        ui_kind TEXT,
+        title TEXT NOT NULL DEFAULT '',
+        name TEXT,
+        model TEXT NOT NULL DEFAULT '',
+        reasoning_effort TEXT NOT NULL DEFAULT '',
+        turns INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        name_is_manual INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+
+    const watchedRootsHistory: string[][] = [];
+    const watcherRef: { emit: ((filePath: string) => void) | null } = { emit: null };
+    const index = new TraceIndex(sessionLogConfig([{ directory: sakanaHome, logType: "sakana" }]), {
+      watcherFactory: (options) => {
+        watchedRootsHistory.push(options.roots);
+        watcherRef.emit = options.onChange;
+        return { close: async () => {} };
+      },
+    });
+    await index.start();
+    try {
+      expect(watchedRootsHistory[0]).toEqual([path.resolve(sakanaHome)]);
+
+      const sessionId = "1797326700000-aabbccdd";
+      const sessionDir = path.join(project, ".sakana", "sessions");
+      const transcriptPath = path.join(sessionDir, `${sessionId}.jsonl`);
+      await mkdir(sessionDir, { recursive: true });
+      await writeFile(
+        transcriptPath,
+        `${JSON.stringify({ type: "message", ts: 1_797_326_700_000, role: "user", content: "hello sakana" })}\n`,
+        "utf8",
+      );
+      db.prepare(
+        `INSERT INTO sessions (id, project, ui_kind, title, name, model, reasoning_effort, turns, created_at, updated_at)
+         VALUES (?, ?, 'cli', 'hello sakana', 'Live Test', 'fugu-max', 'high', 1, 1797326700000, 1797326700000)`,
+      ).run(sessionId, project);
+
+      watcherRef.emit?.(path.join(sakanaHome, "sessions.db-wal"));
+
+      const firstSummary = await waitForSummary(index, sessionId, 3_000);
+      expect(firstSummary?.agent).toBe("sakana");
+      expect(firstSummary?.parser).toBe("sakana");
+      expect(firstSummary?.eventCount).toBe(1);
+      await vi.waitFor(() => {
+        expect(watchedRootsHistory.at(-1)).toContain(path.resolve(sessionDir));
+      });
+
+      await appendFile(
+        transcriptPath,
+        [
+          JSON.stringify({ type: "message", ts: 1_797_326_700_500, role: "assistant", content: "pong" }),
+          JSON.stringify({
+            type: "token_usage",
+            ts: 1_797_326_700_600,
+            context_tokens: 1000,
+            context_window: 1_000_000,
+            total_input_tokens: 1000,
+            total_output_tokens: 50,
+            total_cached_input_tokens: 0,
+          }),
+        ].join("\n") + "\n",
+        "utf8",
+      );
+      watcherRef.emit?.(transcriptPath);
+
+      await vi.waitFor(
+        () => {
+          const updated = index.getSummaries().find((item) => item.sessionId === sessionId);
+          expect(updated?.eventCount).toBe(3);
+          expect(updated?.activityStatus).toBe("idle");
+          expect(updated?.modelTokenSharesTop?.[0]?.model).toBe("fugu-max");
+        },
+        { timeout: 3_000 },
+      );
+
+      // Updating model in sessions.db triggers forceReparse and refreshes model attribution.
+      db.prepare("UPDATE sessions SET model = 'fugu-max-v2.0', updated_at = 1797326701000 WHERE id = ?").run(sessionId);
+      watcherRef.emit?.(path.join(sakanaHome, "sessions.db-wal"));
+
+      await vi.waitFor(
+        () => {
+          const updated = index.getSummaries().find((item) => item.sessionId === sessionId);
+          expect(updated?.modelTokenSharesTop?.[0]?.model).toBe("fugu-max-v2.0");
+        },
+        { timeout: 3_000 },
+      );
+    } finally {
+      db.close();
+      index.stop();
+    }
   });
 });

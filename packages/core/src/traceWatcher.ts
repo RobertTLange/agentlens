@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import chokidar from "chokidar";
 import { isInternalAgentLensTracePath } from "./discovery.js";
+import { isSakanaDbPath } from "./sakanaStore.js";
 
 /**
  * How trace roots are watched.
@@ -45,6 +46,7 @@ export function defaultTraceWatchStrategy(platform: NodeJS.Platform = process.pl
 
 export function isTraceCandidatePath(filePath: string): boolean {
   if (isInternalAgentLensTracePath(filePath)) return false;
+  if (isSakanaDbPath(filePath)) return true;
   const normalized = filePath.toLowerCase();
   return TRACE_FILE_EXTENSIONS.some((extension) => normalized.endsWith(extension));
 }
