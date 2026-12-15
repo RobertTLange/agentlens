@@ -4,9 +4,10 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-15
 ### Added
 - Redesigned Web UI with a three-column Sessions / Trace Tree / Timeline TOC workspace, collapsible hover sidebar navigation, interactive Trace Inspector drawer with keyboard stepping (`↑`/`↓`, `j`/`k`) and Usage/Preview/Data views, per-model-call loop cards, and improved Activity heatmap layout. Thanks to @XaaXaaX for PR #38!
+- Multi-agent subagent grouping across Claude (`.meta.json` `agentType`/`description`/`toolUseId` + `/subagents/`), Antigravity (`conversation_summaries.db`), Codex (`parent_thread_id`), OpenCode (`parentID`), Cursor (`/subagents/`), and Sakana: nested subagent rows under master sessions with status bubbling and cost rollups, `Subagents N ▾` header popover + `← Master` jump buttons and inline tool-call cross-links in TraceTree, root-aware `/api/traces?limit=N`, `GET /api/trace/:id/subagents`, and Daily Activity subagent lane folding. (#43)
 - Deterministic (non-LLM) session naming (`projectName`, `title`, `latestUserPrompt`, `lastAction`) derived from working directories, provider metadata stores (Antigravity `conversation_summaries.db`, Sakana `sessions.db`), Claude `ai-title`/`last-prompt` rows, and latest tool invocations.
 - Added `include_usage` query parameter on `/api/trace/:id`, `/api/trace/:id/event/:eventId`, `/api/tracefile`, and `/api/tracefile/event` to return model-call usage checkpoints even when `include_meta=0`.
 
@@ -14,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Disabled `claude_history` (`~/.claude/history.jsonl`) by default in discovery configuration so global command history does not clutter per-session views.
 - Updated default Activity heatmap palette color to `#b91c1c`.
 - Sorted sessions and computed freshness from `lastEventTs` instead of filesystem `mtimeMs`.
+- Expanded default Cursor transcript discovery globs to include nested `subagents/*.jsonl` logs.
 
 ### Fixed
 - Kept active coding-agent sessions in `running` state while awaiting in-flight model responses across all supported agents, and paired Antigravity `GENERIC` tool calls/results with terminal `PLANNER_RESPONSE` turn detection.
