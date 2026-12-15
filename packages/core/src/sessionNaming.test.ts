@@ -167,6 +167,24 @@ describe("sessionNaming", () => {
     });
   });
 
+  it("labels global Claude history.jsonl without inheriting its oldest project or prompt", () => {
+    const naming = inferSessionNaming({
+      agent: "claude",
+      sourceProfile: "claude_history",
+      path: "/Users/rob/.claude/history.jsonl",
+      sessionId: "/Users/rob/Dropbox/2025_sakana/code/coral-code-tune",
+      events: [
+        makeEvent({
+          eventKind: "user",
+          rawType: "history_entry",
+          textBlocks: ["/init"],
+          raw: { display: "/init", project: "/Users/rob/Dropbox/2025_sakana/code/coral-code-tune" },
+        }),
+      ],
+    });
+    expect(naming).toEqual({ title: "Claude command history" });
+  });
+
   it("formats home directory as tilde in projectNameFromCwd", () => {
     expect(projectNameFromCwd(os.homedir())).toBe("~");
     expect(projectNameFromCwd("file:///Users/rob/Dropbox/projects/agentlens/")).toBe("agentlens");

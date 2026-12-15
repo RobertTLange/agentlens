@@ -452,7 +452,17 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
   const sessionNameTooltip = displayTitle
     ? [displayTitle, trace.cwd || projectName, rawSessionId].filter(Boolean).join("\n")
     : rawSessionId;
-  const shortSessionId = rawSessionId.length > 10 ? rawSessionId.slice(0, 8) : rawSessionId;
+  const shortSessionId =
+    rawSessionId && !rawSessionId.includes("/") && !rawSessionId.includes("\\")
+      ? rawSessionId.length > 10
+        ? rawSessionId.slice(0, 8)
+        : rawSessionId
+      : "";
+  const tailPath = pathTail(trace.path);
+  const compactPathLabel =
+    displayTitle && shortSessionId && !tailPath.includes(shortSessionId)
+      ? `${shortSessionId} · ${tailPath}`
+      : tailPath;
   const startMs = trace.firstEventTs ?? null;
   const updatedMs = Math.max(trace.lastEventTs ?? 0, trace.mtimeMs);
   const lastEventAge = formatCompactAge(trace.lastEventTs ?? null, nowMs);
@@ -708,7 +718,7 @@ export function SessionTraceRow(props: SessionTraceRowProps): JSX.Element {
               path
             </button>
             <span className={`trace-path-text mono ${isPathExpanded ? "expanded" : ""}`} title={trace.path}>
-              {isPathExpanded ? trace.path : displayTitle ? `${shortSessionId} · ${pathTail(trace.path)}` : pathTail(trace.path)}
+              {isPathExpanded ? trace.path : compactPathLabel}
             </span>
             {isPathExpanded && (
               <button

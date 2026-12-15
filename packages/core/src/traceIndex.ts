@@ -712,6 +712,7 @@ function summarize(
   const sessionMetrics = deriveSessionMetrics(events, agent, config);
   const sessionNaming = inferSessionNaming({
     agent,
+    sourceProfile: file.sourceProfile,
     path: file.path,
     sessionId,
     events,
