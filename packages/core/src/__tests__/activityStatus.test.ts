@@ -267,7 +267,7 @@ describe("trace activity status", () => {
     ]);
 
     expect(summary.activityStatus).toBe("running");
-    expect(summary.activityReason).toBe("recent_activity_fresh");
+    expect(summary.activityReason).toBe("pending_model_response_fresh");
   });
 
   it("downgrades waiting_input to idle when waiting ttl expires", async () => {
@@ -655,5 +655,74 @@ describe("trace activity status", () => {
     expect(summaries.map((item) => item.sessionId)).toEqual(["recent-active", "old-touched"]);
     expect(summaries[0]?.activityStatus).toBe("running");
     expect(summaries[1]?.activityStatus).toBe("idle");
+  });
+
+  it("keeps sessions running past statusRunningTtlMs while awaiting a model response after tool_result or reasoning", async () => {
+    const summary = await loadSummaryForCodexLines(
+      [
+        JSON.stringify({
+          timestamp: "2026-02-12T10:00:00.000Z",
+          type: "session_meta",
+          payload: { id: "pending-model-after-tool" },
+        }),
+        JSON.stringify({
+          timestamp: "2026-02-12T10:00:01.000Z",
+          type: "response_item",
+          payload: {
+            type: "function_call",
+            id: "fc_1",
+            name: "run_command",
+            call_id: "call_1",
+            arguments: "{\"command\":\"npm test\"}",
+          },
+        }),
+        JSON.stringify({
+          timestamp: "2026-02-12T10:00:02.000Z",
+          type: "response_item",
+          payload: {
+            type: "function_call_output",
+            call_id: "call_1",
+            output: "all tests passed",
+          },
+        }),
+      ],
+      {
+        mtimeMs: Date.now() - 45_000,
+        statusRunningTtlMs: 9_000,
+        statusWaitingTtlMs: 300_000,
+      },
+    );
+
+    expect(summary.activityStatus).toBe("running");
+    expect(summary.activityReason).toBe("pending_model_response_fresh");
+  });
+
+  it("does not keep interrupted user turns running as pending model responses", async () => {
+    const summary = await loadSummaryForCodexLines(
+      [
+        JSON.stringify({
+          timestamp: "2026-02-12T10:00:00.000Z",
+          type: "session_meta",
+          payload: { id: "interrupted-turn" },
+        }),
+        JSON.stringify({
+          timestamp: "2026-02-12T10:00:01.000Z",
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "user",
+            content: [{ type: "input_text", text: "[Request interrupted by user for tool use]" }],
+          },
+        }),
+      ],
+      {
+        mtimeMs: Date.now() - 45_000,
+        statusRunningTtlMs: 9_000,
+        statusWaitingTtlMs: 300_000,
+      },
+    );
+
+    expect(summary.activityStatus).toBe("idle");
+    expect(summary.activityReason).toBe("no_active_signal");
   });
 });

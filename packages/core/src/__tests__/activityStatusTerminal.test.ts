@@ -472,4 +472,86 @@ describe("terminal trace activity status", () => {
     expect(summary.activityStatus).toBe("idle");
     expect(summary.activityReason).toBe("terminal_done");
   });
+
+  it("marks Claude end_turn idle even when followed by stop_hook_summary and turn_duration", async () => {
+    const nowMs = Date.now();
+    const summary = await loadSummaryForAgentLog({
+      agent: "claude",
+      relativePath: ".claude/projects/proj/ended-hooks.jsonl",
+      fileContents: [
+        JSON.stringify({
+          type: "user",
+          timestamp: new Date(nowMs - 5_000).toISOString(),
+          sessionId: "claude-ended-hooks",
+          message: { role: "user", content: "Fix tests" },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          timestamp: new Date(nowMs - 1_000).toISOString(),
+          sessionId: "claude-ended-hooks",
+          message: {
+            role: "assistant",
+            stop_reason: "end_turn",
+            content: [{ type: "text", text: "Fixed all tests." }],
+          },
+        }),
+        JSON.stringify({
+          type: "system",
+          subtype: "stop_hook_summary",
+          hookCount: 2,
+          timestamp: new Date(nowMs - 500).toISOString(),
+          sessionId: "claude-ended-hooks",
+        }),
+        JSON.stringify({
+          type: "system",
+          subtype: "turn_duration",
+          durationMs: 4500,
+          timestamp: new Date(nowMs).toISOString(),
+          sessionId: "claude-ended-hooks",
+        }),
+      ].join("\n"),
+    });
+
+    expect(summary.activityStatus).toBe("idle");
+    expect(summary.activityReason).toBe("terminal_done");
+  });
+
+  it("keeps Claude running past statusRunningTtlMs when api-request and passive meta follow tool_result", async () => {
+    const nowMs = Date.now();
+    const summary = await loadSummaryForAgentLog({
+      agent: "claude",
+      relativePath: ".claude/projects/proj/in-flight.jsonl",
+      fileContents: [
+        JSON.stringify({
+          type: "assistant",
+          timestamp: new Date(nowMs - 60_000).toISOString(),
+          sessionId: "claude-in-flight",
+          message: {
+            role: "assistant",
+            content: [{ type: "tool_use", id: "toolu_1", name: "Read", input: { file_path: "/tmp/a.ts" } }],
+          },
+        }),
+        JSON.stringify({
+          type: "user",
+          timestamp: new Date(nowMs - 45_000).toISOString(),
+          sessionId: "claude-in-flight",
+          message: {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "file content" }],
+          },
+        }),
+        JSON.stringify({
+          type: "api-request",
+          timestamp: new Date(nowMs - 44_000).toISOString(),
+          sessionId: "claude-in-flight",
+        }),
+        JSON.stringify({ type: "last-prompt", lastPrompt: "Fix bug", sessionId: "claude-in-flight" }),
+        JSON.stringify({ type: "session-owner", sessionId: "claude-in-flight" }),
+      ].join("\n"),
+      mtimeMs: nowMs - 44_000,
+    });
+
+    expect(summary.activityStatus).toBe("running");
+    expect(summary.activityReason).toBe("pending_model_response_fresh");
+  });
 });

@@ -418,9 +418,12 @@ function isPassiveActivityEvent(event: NormalizedEvent): boolean {
   const payloadType = normalizeMarkerText(payload.type);
   const partType = normalizeMarkerText(part.type);
 
+  if (rawType === "api request" || payloadType === "task started") return false;
   if (rawType === "token count" || payloadType === "token count") return true;
   if (rawType === "token usage" || rawType === "middleware" || rawType === "queue" || rawType === "accepted") return true;
-  if (rawType === "last prompt" || rawType === "ai title" || rawType === "permission mode") return true;
+  if (rawType === "last prompt" || rawType === "ai title" || rawType === "custom title" || rawType === "permission mode") return true;
+  if (rawType === "turn duration" || rawType === "stop hook summary" || rawType === "away summary") return true;
+  if (rawType === "mode" || rawType === "session owner" || rawType === "atis latch" || rawType === "cost state" || rawType === "continued in") return true;
   if (rawType === "attachment" || rawType === "file history snapshot" || rawType === "queue operation") return true;
   if (rawType === "model change" || rawType === "thinking level change") return true;
   if (rawType === "info" || rawType === "session" || rawType === "session meta" || rawType === "session diff meta") return true;
@@ -503,6 +506,46 @@ function isTerminalDoneEvent(event: NormalizedEvent): boolean {
   return false;
 }
 
+const USER_INTERRUPT_PATTERN = /\[Request interrupted by user[^\]]*\]/i;
+
+function isUserInterruptEvent(event: NormalizedEvent): boolean {
+  const raw = asRecord(event.raw);
+  const payload = asRecord(raw.payload);
+  const rawType = normalizeMarkerText(event.rawType || raw.type);
+  const payloadType = normalizeMarkerText(payload.type);
+  if (rawType === "turn aborted" || payloadType === "turn aborted") return true;
+  if (rawType === "interrupted" || payloadType === "interrupted") return true;
+  const text = [event.preview, ...event.textBlocks, event.toolResultText].join(" ");
+  return USER_INTERRUPT_PATTERN.test(text);
+}
+
+function hasPendingModelResponse(events: NormalizedEvent[]): boolean {
+  for (let idx = events.length - 1; idx >= 0; idx -= 1) {
+    const event = events[idx];
+    if (!event) continue;
+    const raw = asRecord(event.raw);
+    const payload = asRecord(raw.payload);
+    const rawType = normalizeMarkerText(event.rawType || raw.type);
+    const payloadType = normalizeMarkerText(payload.type);
+
+    if (rawType === "api request" || payloadType === "task started") return true;
+    if (isPassiveActivityEvent(event)) continue;
+    if (rawType === "history entry") return false;
+    if (isUserInterruptEvent(event)) return false;
+
+    if (
+      event.eventKind === "user" ||
+      event.eventKind === "tool_result" ||
+      event.eventKind === "reasoning" ||
+      event.eventKind === "compaction"
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
 function findLatestTerminalDoneEvent(events: NormalizedEvent[]): NormalizedEvent | undefined {
   for (let idx = events.length - 1; idx >= 0; idx -= 1) {
     const event = events[idx];
@@ -560,6 +603,16 @@ function deriveActivityStatus(options: ActivityStatusOptions): ActivityStatus {
 
   if (findLatestTerminalDoneEvent(options.events)) {
     return { status: "idle", reason: "terminal_done" };
+  }
+
+  if (hasPendingModelResponse(options.events)) {
+    return applyFreshnessTtl(
+      { status: "running", reason: "pending_model_response_fresh" },
+      options.updatedMs,
+      options.nowMs,
+      options.scanConfig,
+      options.scanConfig.statusWaitingTtlMs,
+    );
   }
 
   if (options.updatedMs > 0) {
@@ -638,6 +691,9 @@ function withAgedActivityStatus(summary: TraceSummary, fileMtimeMs: number, scan
   if (summary.unmatchedToolUses > 0) {
     if (summary.activityStatus === "running" && summary.activityReason === "pending_tool_use_fresh") return summary;
     return { ...summary, activityStatus: "running", activityReason: "pending_tool_use_fresh" };
+  }
+  if (summary.activityStatus === "running" && summary.activityReason === "pending_model_response_fresh") {
+    return summary;
   }
   if (summary.activityStatus === "running" && ageMs > runningTtlMs) {
     return { ...summary, activityStatus: "idle", activityReason: "stale_timeout" };
