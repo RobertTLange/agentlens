@@ -33,7 +33,13 @@ import {
 } from "./discovery.js";
 import { ParserRegistry } from "./parsers/index.js";
 import { loadPricedConfig } from "./pricingCache.js";
-import { attachEventTokenUsage, deriveSessionMetrics, type SessionUsagePoint } from "./metrics.js";
+import {
+  attachEventTokenUsage,
+  attachSingleEventTokenUsage,
+  collectUsageCheckpointEventIds,
+  deriveSessionMetrics,
+  type SessionUsagePoint,
+} from "./metrics.js";
 import { redactEvents } from "./redaction.js";
 import {
   DEFAULT_MAX_WATCHED_SAKANA_DIRS,
@@ -108,6 +114,7 @@ export interface TracePageOptions {
   /** Live tail: events from this filtered-list position on (a previous page's liveCursor). */
   after?: string;
   includeMeta?: boolean;
+  includeUsage?: boolean;
   eventPayload?: TraceEventPayloadMode;
 }
 
@@ -2038,10 +2045,11 @@ export class TraceIndex extends EventEmitter {
 
       const appended = Math.max(0, redactedEvents.length - previousCount);
       if (appended > 0) {
+        const tailEvents = redactedEvents.slice(-Math.min(40, appended));
         this.emitStream("events_appended", {
           id: file.id,
           appended,
-          latestEvents: attachEventTokenUsage(redactedEvents, this.getSessionUsageArtifacts(file.id).usagePoints).slice(-Math.min(40, appended)),
+          latestEvents: attachEventTokenUsage(tailEvents, this.getSessionUsageArtifacts(file.id).usagePoints),
         });
       }
       return true;
@@ -2192,11 +2200,12 @@ export class TraceIndex extends EventEmitter {
     });
     this.perf.incrementalAppendCount += 1;
 
+    const tailEvents = rebasedEvents.slice(-Math.min(40, rebasedEvents.length));
     this.emitStream("trace_updated", { summary });
     this.emitStream("events_appended", {
       id: file.id,
       appended: rebasedEvents.length,
-      latestEvents: attachEventTokenUsage(mergedEvents, this.getSessionUsageArtifacts(file.id).usagePoints).slice(-Math.min(40, rebasedEvents.length)),
+      latestEvents: attachEventTokenUsage(tailEvents, this.getSessionUsageArtifacts(file.id).usagePoints),
     });
     return true;
   }
@@ -2448,13 +2457,21 @@ export class TraceIndex extends EventEmitter {
   getTracePage(id: string, options: TracePageOptions = {}): TracePage {
     const detail = this.getSessionDetail(id);
     const includeMeta = options.includeMeta ?? this.config.scan.includeMetaDefault;
-    const measuredEvents = attachEventTokenUsage(detail.events, this.getSessionUsageArtifacts(id).usagePoints);
-    const filtered = includeMeta ? measuredEvents : measuredEvents.filter((event) => event.eventKind !== "meta");
+    const includeUsage = options.includeUsage ?? false;
+    const usagePoints = this.getSessionUsageArtifacts(id).usagePoints;
+    const filtered = includeMeta
+      ? detail.events
+      : includeUsage
+        ? (() => {
+            const usageIds = collectUsageCheckpointEventIds(usagePoints);
+            return detail.events.filter((event) => event.eventKind !== "meta" || usageIds.has(event.eventId));
+          })()
+        : detail.events.filter((event) => event.eventKind !== "meta");
     const eventPayload = options.eventPayload ?? "full";
 
     const limit = Math.max(1, Math.min(5000, options.limit ?? this.config.scan.recentEventWindow));
     const { start, end } = tracePageRange(filtered.length, limit, options);
-    const pageEvents = filtered.slice(start, end);
+    const pageEvents = attachEventTokenUsage(filtered.slice(start, end), usagePoints);
     const events = eventPayload === "compact" ? pageEvents.map(compactEventForList) : pageEvents;
 
     return {
@@ -2468,11 +2485,16 @@ export class TraceIndex extends EventEmitter {
     };
   }
 
-  getTraceEvent(id: string, eventId: string, options: Pick<TracePageOptions, "includeMeta"> = {}): NormalizedEvent {
+  getTraceEvent(id: string, eventId: string, options: Pick<TracePageOptions, "includeMeta" | "includeUsage"> = {}): NormalizedEvent {
     const detail = this.getSessionDetail(id);
     const includeMeta = options.includeMeta ?? this.config.scan.includeMetaDefault;
-    const found = attachEventTokenUsage(detail.events, this.getSessionUsageArtifacts(id).usagePoints).find((event) => event.eventId === eventId);
-    if (!found || (!includeMeta && found.eventKind === "meta")) {
+    const includeUsage = options.includeUsage ?? false;
+    const rawFound = detail.events.find((event) => event.eventId === eventId);
+    if (!rawFound) {
+      throw new Error(`unknown trace event: ${eventId}`);
+    }
+    const found = attachSingleEventTokenUsage(rawFound, this.getSessionUsageArtifacts(id).usagePoints);
+    if (!includeMeta && found.eventKind === "meta" && !(includeUsage && found.modelUsage)) {
       throw new Error(`unknown trace event: ${eventId}`);
     }
     return found;

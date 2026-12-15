@@ -960,14 +960,38 @@ function deriveSakanaMetrics(events: NormalizedEvent[], config: AppConfig): Sess
 }
 
 export function attachEventTokenUsage(events: NormalizedEvent[], usagePoints: SessionUsagePoint[]): NormalizedEvent[] {
-  const usageById = new Map(usagePoints.filter(point => point.eventId && point.agent !== "cursor").map(point => [point.eventId!, point]));
-  return events.map(event => {
-    const modelUsage = usageById.get(event.eventId)?.modelUsage;
-    if (!modelUsage || !Number.isFinite(modelUsage.totalTokens) || modelUsage.totalTokens < 0) return event;
-    return { ...event, consumedTokens: modelUsage.totalTokens, modelUsage,
-      ...(event.eventKind === "meta" ? { eventKind: "system" as const, preview: "Model call usage", tocLabel: "Model call usage" } : {}),
-    };
+  if (events.length === 0 || usagePoints.length === 0) return events;
+  const usageById = new Map<string, SessionUsagePoint["modelUsage"]>();
+  for (const point of usagePoints) {
+    if (!point.eventId || point.agent === "cursor" || !point.modelUsage) continue;
+    if (!Number.isFinite(point.modelUsage.totalTokens) || point.modelUsage.totalTokens <= 0) continue;
+    usageById.set(point.eventId, point.modelUsage);
+  }
+  if (usageById.size === 0) return events;
+  return events.map((event) => {
+    const modelUsage = usageById.get(event.eventId);
+    if (!modelUsage) return event;
+    return { ...event, consumedTokens: modelUsage.totalTokens, modelUsage };
   });
+}
+
+export function attachSingleEventTokenUsage(event: NormalizedEvent, usagePoints: SessionUsagePoint[]): NormalizedEvent {
+  for (const point of usagePoints) {
+    if (point.eventId !== event.eventId || point.agent === "cursor" || !point.modelUsage) continue;
+    if (!Number.isFinite(point.modelUsage.totalTokens) || point.modelUsage.totalTokens <= 0) continue;
+    return { ...event, consumedTokens: point.modelUsage.totalTokens, modelUsage: point.modelUsage };
+  }
+  return event;
+}
+
+export function collectUsageCheckpointEventIds(usagePoints: SessionUsagePoint[]): Set<string> {
+  const ids = new Set<string>();
+  for (const point of usagePoints) {
+    if (!point.eventId || point.agent === "cursor" || !point.modelUsage) continue;
+    if (!Number.isFinite(point.modelUsage.totalTokens) || point.modelUsage.totalTokens <= 0) continue;
+    ids.add(point.eventId);
+  }
+  return ids;
 }
 
 export function deriveSessionMetrics(events: NormalizedEvent[], agent: AgentKind, config: AppConfig): SessionMetrics {

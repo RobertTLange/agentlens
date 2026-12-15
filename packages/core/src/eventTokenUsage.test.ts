@@ -1,8 +1,12 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { mergeConfig } from "./config.js";
 import { attachEventTokenUsage, deriveSessionMetrics } from "./metrics.js";
 import { makeEvent } from "./parsers/common.js";
 import { redactEvents } from "./redaction.js";
+import { TraceIndex } from "./traceIndex.js";
 
 describe("event token usage", () => {
   it("uses cumulative differences when last-response usage is absent and does not mislabel an initial cumulative total", () => {
@@ -37,7 +41,7 @@ describe("event token usage", () => {
     expect(points[0]?.eventId).toBe(events[1]?.eventId);
     expect(attachEventTokenUsage(events, points)[0]?.consumedTokens).toBeUndefined();
     expect(attachEventTokenUsage(events, points)[1]?.consumedTokens).toBe(120);
-    expect(attachEventTokenUsage(events, points)[1]?.eventKind).toBe("system");
+    expect(attachEventTokenUsage(events, points)[1]?.eventKind).toBe("meta");
     expect(attachEventTokenUsage(events, points)[1]?.modelUsage).toMatchObject({ inputTokens: 100, outputTokens: 20, totalTokens: 120, costUsd: null });
     expect(attachEventTokenUsage(redactEvents(events, mergeConfig().redaction), points)[1]?.modelUsage?.totalTokens).toBe(120);
     expect(events[0]?.consumedTokens).toBeUndefined();
@@ -59,5 +63,46 @@ describe("event token usage", () => {
   it("keeps unavailable token usage unknown and does not assign orphan metadata to another trace", () => {
     const event = makeEvent({ traceId: "trace", index: 1, offset: 1, eventKind: "meta", rawType: "event_msg" });
     expect(attachEventTokenUsage([event], [])[0]?.consumedTokens).toBeUndefined();
+  });
+
+  it("keeps includeMeta: false free of meta usage checkpoints unless includeUsage: true is requested", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "agentlens-usage-meta-"));
+    const tracePath = path.join(dir, "rollout-2026-01-01-test.jsonl");
+    await writeFile(
+      tracePath,
+      [
+        JSON.stringify({ timestamp: "2026-01-01T00:00:01.000Z", type: "event_msg", payload: { type: "user_message", message: "hi" } }),
+        JSON.stringify({ timestamp: "2026-01-01T00:00:02.000Z", type: "event_msg", payload: { type: "agent_message", message: "hello" } }),
+        JSON.stringify({
+          timestamp: "2026-01-01T00:00:03.000Z",
+          type: "event_msg",
+          payload: {
+            type: "token_count",
+            info: { last_token_usage: { input_tokens: 100, cached_input_tokens: 20, output_tokens: 10, total_tokens: 110 } },
+          },
+        }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const config = mergeConfig({
+      sessionLogDirectories: [],
+      sources: {
+        codex_test: { name: "codex_test", enabled: true, roots: [dir], includeGlobs: ["*.jsonl"], excludeGlobs: [], maxDepth: 1, agentHint: "codex" },
+      },
+    });
+    const index = new TraceIndex(config);
+    await index.refresh();
+    const id = index.getSummaries()[0]!.id;
+
+    const withoutMeta = index.getTracePage(id, { includeMeta: false, eventPayload: "compact" });
+    expect(withoutMeta.events.some((e) => e.eventKind === "meta")).toBe(false);
+    expect(withoutMeta.events.some((e) => e.modelUsage)).toBe(false);
+
+    const withUsage = index.getTracePage(id, { includeMeta: false, includeUsage: true, eventPayload: "compact" });
+    const usageRow = withUsage.events.find((e) => e.modelUsage);
+    expect(usageRow?.eventKind).toBe("meta");
+    expect(usageRow?.modelUsage?.totalTokens).toBe(110);
+    expect(index.getTraceEvent(id, usageRow!.eventId, { includeMeta: false, includeUsage: true }).modelUsage?.totalTokens).toBe(110);
+    expect(() => index.getTraceEvent(id, usageRow!.eventId, { includeMeta: false })).toThrow(/unknown trace event/);
   });
 });

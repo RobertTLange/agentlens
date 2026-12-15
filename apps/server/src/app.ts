@@ -449,6 +449,7 @@ function parseTracePageOptions(query: TracePageQuery): {
   before?: string;
   after?: string;
   includeMeta?: boolean;
+  includeUsage?: boolean;
   eventPayload?: TraceEventPayloadMode;
 } {
   const pageOptions: {
@@ -456,11 +457,16 @@ function parseTracePageOptions(query: TracePageQuery): {
     before?: string;
     after?: string;
     includeMeta?: boolean;
+    includeUsage?: boolean;
     eventPayload?: TraceEventPayloadMode;
   } = {};
   const includeMeta = parseTraceIncludeMeta(query.include_meta);
   if (includeMeta !== undefined) {
     pageOptions.includeMeta = includeMeta;
+  }
+  const includeUsage = parseTraceIncludeMeta(query.include_usage);
+  if (includeUsage !== undefined) {
+    pageOptions.includeUsage = includeUsage;
   }
   const eventPayload = parseTracePayloadMode(query.payload);
   if (eventPayload !== undefined) {
@@ -483,6 +489,7 @@ interface TracePageQuery {
   before?: string;
   after?: string;
   include_meta?: string;
+  include_usage?: string;
   payload?: string;
 }
 
@@ -513,7 +520,7 @@ function buildAdHocTraceConfig(baseConfig: AppConfig, traceFilePath: string): Ap
 async function loadAdHocTracePage(
   traceIndex: TraceIndex,
   traceFilePath: string,
-  pageOptions: { limit?: number; before?: string; includeMeta?: boolean; eventPayload?: TraceEventPayloadMode },
+  pageOptions: { limit?: number; before?: string; includeMeta?: boolean; includeUsage?: boolean; eventPayload?: TraceEventPayloadMode },
 ) {
   const adHocConfig = buildAdHocTraceConfig(traceIndex.getConfig(), traceFilePath);
   const adHocIndex = new TraceIndex(adHocConfig);
@@ -529,7 +536,7 @@ async function loadAdHocTraceEvent(
   traceIndex: TraceIndex,
   traceFilePath: string,
   eventId: string,
-  options: { includeMeta?: boolean },
+  options: { includeMeta?: boolean; includeUsage?: boolean },
 ) {
   const adHocConfig = buildAdHocTraceConfig(traceIndex.getConfig(), traceFilePath);
   const adHocIndex = new TraceIndex(adHocConfig);
@@ -2683,12 +2690,16 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
 
   server.get("/api/trace/:id/event/:eventId", async (request, reply) => {
     const params = request.params as { id: string; eventId: string };
-    const query = request.query as { include_meta?: string };
+    const query = request.query as { include_meta?: string; include_usage?: string };
     const includeMeta = parseTraceIncludeMeta(query.include_meta);
+    const includeUsage = parseTraceIncludeMeta(query.include_usage);
 
     try {
       const resolvedId = traceIndex.resolveId(params.id);
-      const event = traceIndex.getTraceEvent(resolvedId, params.eventId, includeMeta === undefined ? {} : { includeMeta });
+      const event = traceIndex.getTraceEvent(resolvedId, params.eventId, {
+        ...(includeMeta === undefined ? {} : { includeMeta }),
+        ...(includeUsage === undefined ? {} : { includeUsage }),
+      });
       return { event };
     } catch (error) {
       reply.code(404);
@@ -2697,7 +2708,7 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
   });
 
   server.get("/api/tracefile", async (request, reply) => {
-    const query = request.query as { path?: string; limit?: string; before?: string; include_meta?: string; payload?: string };
+    const query = request.query as { path?: string; limit?: string; before?: string; include_meta?: string; include_usage?: string; payload?: string };
 
     try {
       const encodedPath = typeof query.path === "string" ? query.path : "";
@@ -2723,7 +2734,7 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
   });
 
   server.get("/api/tracefile/event", async (request, reply) => {
-    const query = request.query as { path?: string; event_id?: string; include_meta?: string };
+    const query = request.query as { path?: string; event_id?: string; include_meta?: string; include_usage?: string };
 
     try {
       const encodedPath = typeof query.path === "string" ? query.path : "";
@@ -2734,11 +2745,15 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
       }
       const traceFilePath = resolveTraceFilePathFromToken(encodedPath);
       const includeMeta = parseTraceIncludeMeta(query.include_meta);
+      const includeUsage = parseTraceIncludeMeta(query.include_usage);
       const event = await loadAdHocTraceEvent(
         traceIndex,
         traceFilePath,
         eventId,
-        includeMeta === undefined ? {} : { includeMeta },
+        {
+          ...(includeMeta === undefined ? {} : { includeMeta }),
+          ...(includeUsage === undefined ? {} : { includeUsage }),
+        },
       );
       return { event };
     } catch (error) {
