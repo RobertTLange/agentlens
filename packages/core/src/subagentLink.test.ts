@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { NormalizedEvent, TraceSummary } from "@agentlens/contracts";
 import { mergeConfig } from "./config.js";
 import { clearAntigravitySummaryCache } from "./sessionNaming.js";
-import { inferSubagentLink, resolveParentTraceLinks } from "./subagentLink.js";
+import { clearSubagentSidecarCache, inferSubagentLink, resolveParentTraceLinks } from "./subagentLink.js";
 import { TraceIndex } from "./traceIndex.js";
 
 const tempDirs: string[] = [];
@@ -19,6 +19,7 @@ async function makeTempDir(): Promise<string> {
 
 afterEach(async () => {
   clearAntigravitySummaryCache();
+  clearSubagentSidecarCache();
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -309,5 +310,157 @@ describe("subagent linking", () => {
     expect(agChildSummary.parentTraceId).toBe(agMasterSummary.id);
     expect(agChildSummary.subagentRole).toBe("research");
     expect(index.getSubagents(agMasterSummary.id).map((s) => s.id)).toEqual([agChildSummary.id]);
+  });
+
+  it("links OpenCode subagents end-to-end through OpencodeParser and discovers Cursor subagents via default globs", async () => {
+    const dir = await makeTempDir();
+
+    // Real OpenCode storage session JSON files with parentID
+    const ocSessionDir = path.join(dir, "opencode", "storage", "session", "proj-1");
+    await mkdir(ocSessionDir, { recursive: true });
+    await writeFile(
+      path.join(ocSessionDir, "ses_master.json"),
+      JSON.stringify({ id: "ses_master", projectID: "proj-1", directory: "/Users/dev/app", title: "Master OpenCode", time: { created: 1_700_000_000_000, updated: 1_700_000_010_000 } }),
+      "utf8",
+    );
+    await writeFile(
+      path.join(ocSessionDir, "ses_child.json"),
+      JSON.stringify({ id: "ses_child", parentID: "ses_master", projectID: "proj-1", directory: "/Users/dev/app", title: "Child OpenCode", time: { created: 1_700_000_002_000, updated: 1_700_000_008_000 } }),
+      "utf8",
+    );
+
+    // Real Cursor agent-transcripts directory using default sourceProfile globs
+    const cursorRoot = path.join(dir, ".cursor", "projects");
+    const cursorTranscripts = path.join(cursorRoot, "my-repo", "agent-transcripts");
+    await mkdir(path.join(cursorTranscripts, "cur-master", "subagents"), { recursive: true });
+    await writeFile(
+      path.join(cursorTranscripts, "cur-master.jsonl"),
+      JSON.stringify({ role: "user", message: { content: [{ type: "text", text: "Master Cursor task" }] } }) + "\n",
+      "utf8",
+    );
+    await writeFile(
+      path.join(cursorTranscripts, "cur-master", "subagents", "cur-sub-1.jsonl"),
+      JSON.stringify({ role: "user", message: { content: [{ type: "text", text: "Subagent Cursor task" }] } }) + "\n",
+      "utf8",
+    );
+
+    const defaults = mergeConfig();
+    const config = mergeConfig({
+      sessionLogDirectories: [],
+      sources: {
+        opencode_storage_session: {
+          ...defaults.sources.opencode_storage_session!,
+          enabled: true,
+          roots: [path.join(dir, "opencode", "storage", "session")],
+        },
+        cursor_agent_transcripts: {
+          ...defaults.sources.cursor_agent_transcripts!,
+          enabled: true,
+          roots: [cursorRoot],
+        },
+      },
+    });
+    const index = new TraceIndex(config);
+    await index.refresh();
+
+    const summaries = index.getSummaries();
+    const ocMaster = summaries.find((s) => s.agent === "opencode" && s.sessionId === "ses_master")!;
+    const ocChild = summaries.find((s) => s.agent === "opencode" && s.sessionId === "ses_child")!;
+    expect(ocMaster).toBeTruthy();
+    expect(ocChild?.parentTraceId).toBe(ocMaster.id);
+
+    const curMaster = summaries.find((s) => s.agent === "cursor" && !s.parentTraceId)!;
+    const curChild = summaries.find((s) => s.agent === "cursor" && s.parentTraceId === curMaster.id)!;
+    expect(curMaster).toBeTruthy();
+    expect(curChild).toBeTruthy();
+    expect(curChild.subagentRole).toBe("subagent");
+  });
+
+  it("preserves parentTraceId across cold/warm hydration via getSessionDetail", async () => {
+    const dir = await makeTempDir();
+    const proj = path.join(dir, "claude", "-Users-dev-hyd");
+    const masterSid = "hyd-master-001";
+    const subDir = path.join(proj, masterSid, "subagents");
+    await mkdir(subDir, { recursive: true });
+    await writeFile(
+      path.join(proj, `${masterSid}.jsonl`),
+      JSON.stringify({ type: "user", sessionId: masterSid, cwd: "/Users/dev/hyd", timestamp: "2026-12-15T10:00:00.000Z", message: { role: "user", content: "Master" } }) + "\n",
+      "utf8",
+    );
+    const subRows = Array.from({ length: 10 }, (_, idx) =>
+      JSON.stringify({
+        type: "user",
+        isSidechain: true,
+        agentId: "s1",
+        sessionId: masterSid,
+        cwd: "/Users/dev/hyd",
+        timestamp: new Date(Date.UTC(2026, 11, 15, 10, 0, idx + 1)).toISOString(),
+        message: { role: "user", content: `step ${idx}` },
+      }),
+    ).join("\n") + "\n";
+    await writeFile(path.join(subDir, "agent-s1.jsonl"), subRows, "utf8");
+    await writeFile(path.join(subDir, "agent-s1.meta.json"), JSON.stringify({ agentType: "Explore", description: "Hydration test" }), "utf8");
+
+    const defaults = mergeConfig();
+    const config = mergeConfig({
+      sessionLogDirectories: [],
+      retention: {
+        ...defaults.retention,
+        hotTraceCount: 0,
+        warmTraceCount: 1,
+        maxResidentEventsPerWarmTrace: 2,
+      },
+      sources: {
+        claude_projects: { name: "claude_projects", enabled: true, roots: [path.join(dir, "claude")], includeGlobs: ["**/*.jsonl"], excludeGlobs: [], maxDepth: 6, agentHint: "claude" },
+      },
+    });
+    const index = new TraceIndex(config);
+    await index.refresh();
+
+    const before = index.getSummaries();
+    const master = before.find((s) => !s.parentTraceId)!;
+    const child = before.find((s) => s.parentTraceId === master.id)!;
+    expect(child).toBeTruthy();
+
+    // Hydrate cold/warm subagent via getSessionDetail and verify parentTraceId survives
+    const detail = index.getSessionDetail(child.id);
+    expect(detail.events.length).toBe(10);
+    expect(detail.summary.parentTraceId).toBe(master.id);
+    expect(index.getSummaries().find((s) => s.id === child.id)?.parentTraceId).toBe(master.id);
+  });
+
+  it("rejects symlinked or oversized .meta.json sidecars and ignores non-string role objects", async () => {
+    const dir = await makeTempDir();
+    const subDir = path.join(dir, "-Users-dev-sec", "master-sec", "subagents");
+    await mkdir(subDir, { recursive: true });
+
+    // Symlinked sidecar must be ignored
+    const secretFile = path.join(dir, "outside.json");
+    await writeFile(secretFile, JSON.stringify({ agentType: "Leaked", description: "Outside file" }), "utf8");
+    const symJsonl = path.join(subDir, "agent-sym.jsonl");
+    await writeFile(symJsonl, "", "utf8");
+    await symlink(secretFile, path.join(subDir, "agent-sym.meta.json"));
+
+    const symLink = inferSubagentLink({
+      agent: "claude",
+      path: symJsonl,
+      sessionId: "master-sec",
+      events: [],
+    });
+    expect(symLink.subagentRole).toBe("subagent");
+    expect(symLink.subagentDescription).toBeUndefined();
+
+    // Non-string object in agentType must not coerce to "{}"
+    const objJsonl = path.join(subDir, "agent-obj.jsonl");
+    await writeFile(objJsonl, "", "utf8");
+    await writeFile(path.join(subDir, "agent-obj.meta.json"), JSON.stringify({ agentType: { bad: 1 }, description: ["x"] }), "utf8");
+    const objLink = inferSubagentLink({
+      agent: "claude",
+      path: objJsonl,
+      sessionId: "master-sec",
+      events: [],
+    });
+    expect(objLink.subagentRole).toBe("subagent");
+    expect(objLink.subagentDescription).toBeUndefined();
   });
 });

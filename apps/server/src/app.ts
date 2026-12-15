@@ -591,8 +591,8 @@ function listRecentTraceSummaries(
 
   const included = new Set<string>();
   const queue: TraceSummary[] = [...selectedRoots];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
+  for (let cursor = 0; cursor < queue.length; cursor += 1) {
+    const current = queue[cursor]!;
     if (included.has(current.id)) continue;
     included.add(current.id);
     const children = childrenByParent.get(current.id);

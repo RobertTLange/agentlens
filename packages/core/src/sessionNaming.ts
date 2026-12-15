@@ -253,15 +253,21 @@ export function inferSessionNaming(input: {
   events: NormalizedEvent[];
   sakanaHomes?: string[];
   subagentDescription?: string;
+  antigravityMeta?: AntigravitySummaryMeta | null;
 }): SessionNaming {
-  const { agent, sourceProfile, path: filePath, sessionId, events, sakanaHomes, subagentDescription } = input;
+  const { agent, sourceProfile, path: filePath, sessionId, events, sakanaHomes, subagentDescription, antigravityMeta } = input;
   const isGlobalHistoryFile =
     sourceProfile === "claude_history" ||
     (agent === "claude" && path.basename(filePath).toLowerCase() === "history.jsonl");
   if (isGlobalHistoryFile) {
     return { title: "Claude command history" };
   }
-  const agMeta = agent === "antigravity" ? lookupAntigravitySummaryMeta(filePath, sessionId) : null;
+  const agMeta =
+    antigravityMeta !== undefined
+      ? antigravityMeta
+      : agent === "antigravity"
+        ? lookupAntigravitySummaryMeta(filePath, sessionId)
+        : null;
   const sakanaMeta = agent === "sakana" ? lookupSakanaSessionMeta(filePath, sakanaHomes) : null;
 
   let cwd = cwdFromEvents(events);

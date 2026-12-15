@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { AgentKind, NormalizedEvent, TraceSummary } from "@agentlens/contracts";
-import { asRecord, asString } from "./utils.js";
+import { asRecord } from "./utils.js";
 
 export interface SubagentLinkMeta {
   parentSessionId?: string;
@@ -16,21 +16,65 @@ interface ClaudeSubagentSidecar {
   toolUseId: string;
 }
 
+interface CachedSidecarEntry {
+  stamp: string;
+  value: ClaudeSubagentSidecar | null;
+}
+
 const CLAUDE_SUBAGENT_PATH_PATTERN = /\/([^/]+)\/subagents\/agent-[^/]+\.jsonl$/i;
 const CURSOR_SUBAGENT_PATH_PATTERN = /\/agent-transcripts\/([^/]+)\/subagents\/[^/]+\.jsonl$/i;
+const MAX_SIDECAR_BYTES = 64 * 1024;
+const MAX_SIDECAR_CACHE_ENTRIES = 256;
+const claudeSidecarCache = new Map<string, CachedSidecarEntry>();
+
+function asPlainString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+export function clearSubagentSidecarCache(): void {
+  claudeSidecarCache.clear();
+}
+
+function cacheSidecar(metaPath: string, entry: CachedSidecarEntry): void {
+  if (claudeSidecarCache.has(metaPath)) {
+    claudeSidecarCache.delete(metaPath);
+  } else if (claudeSidecarCache.size >= MAX_SIDECAR_CACHE_ENTRIES) {
+    const oldest = claudeSidecarCache.keys().next().value;
+    if (oldest !== undefined) claudeSidecarCache.delete(oldest);
+  }
+  claudeSidecarCache.set(metaPath, entry);
+}
 
 function readClaudeSubagentSidecar(jsonlPath: string): ClaudeSubagentSidecar | null {
   if (!jsonlPath.toLowerCase().endsWith(".jsonl")) return null;
   const metaPath = `${jsonlPath.slice(0, -".jsonl".length)}.meta.json`;
-  if (!existsSync(metaPath)) return null;
+  let stats: ReturnType<typeof lstatSync>;
   try {
-    const raw = JSON.parse(readFileSync(metaPath, "utf8")) as Record<string, unknown>;
-    return {
-      agentType: asString(raw.agentType || raw.subagent_type || raw.agent_type).trim(),
-      description: asString(raw.description).trim(),
-      toolUseId: asString(raw.toolUseId || raw.tool_use_id).trim(),
-    };
+    stats = lstatSync(metaPath);
   } catch {
+    claudeSidecarCache.delete(metaPath);
+    return null;
+  }
+  if (stats.isSymbolicLink() || !stats.isFile() || stats.size > MAX_SIDECAR_BYTES) {
+    return null;
+  }
+  const stamp = `${stats.size}:${Math.trunc(stats.mtimeMs)}`;
+  const cached = claudeSidecarCache.get(metaPath);
+  if (cached && cached.stamp === stamp) {
+    cacheSidecar(metaPath, cached);
+    return cached.value;
+  }
+  try {
+    const raw = asRecord(JSON.parse(readFileSync(metaPath, "utf8")));
+    const value: ClaudeSubagentSidecar = {
+      agentType: asPlainString(raw.agentType) || asPlainString(raw.subagent_type) || asPlainString(raw.agent_type),
+      description: asPlainString(raw.description),
+      toolUseId: asPlainString(raw.toolUseId) || asPlainString(raw.tool_use_id),
+    };
+    cacheSidecar(metaPath, { stamp, value });
+    return value;
+  } catch {
+    cacheSidecar(metaPath, { stamp, value: null });
     return null;
   }
 }
@@ -44,7 +88,7 @@ function inferClaudeSubagentLink(filePath: string, sessionId: string, events: No
   for (let i = 0; i < Math.min(events.length, 8); i += 1) {
     const raw = asRecord(events[i]?.raw);
     if (raw.isSidechain === true) isSidechain = true;
-    if (!rowSessionId) rowSessionId = asString(raw.sessionId).trim();
+    if (!rowSessionId) rowSessionId = asPlainString(raw.sessionId);
   }
 
   if (!isSidechain) return {};
@@ -67,39 +111,36 @@ function inferCodexSubagentLink(sessionId: string, events: NormalizedEvent[]): S
     const event = events[i];
     if (!event) continue;
     const raw = asRecord(event.raw);
-    if (asString(raw.type).toLowerCase() !== "session_meta" && event.rawType !== "session_meta") continue;
+    if (asPlainString(raw.type).toLowerCase() !== "session_meta" && event.rawType !== "session_meta") continue;
     const payload = asRecord(raw.payload);
     const source = asRecord(payload.source);
     const subagent = asRecord(source.subagent);
     const threadSpawn = asRecord(subagent.thread_spawn);
 
-    const parentSessionId = (
-      asString(payload.parent_thread_id) ||
-      asString(payload.parentThreadId) ||
-      asString(threadSpawn.parent_thread_id) ||
-      asString(threadSpawn.parentThreadId) ||
-      asString(subagent.parent_thread_id) ||
-      asString(subagent.parentThreadId)
-    ).trim();
+    const parentSessionId =
+      asPlainString(payload.parent_thread_id) ||
+      asPlainString(payload.parentThreadId) ||
+      asPlainString(threadSpawn.parent_thread_id) ||
+      asPlainString(threadSpawn.parentThreadId) ||
+      asPlainString(subagent.parent_thread_id) ||
+      asPlainString(subagent.parentThreadId);
 
     if (!parentSessionId || parentSessionId === sessionId) continue;
 
-    const rawRole = (
-      asString(threadSpawn.agent_role) ||
-      asString(threadSpawn.agent_nickname) ||
-      asString(subagent.role) ||
-      asString(subagent.other) ||
-      "subagent"
-    ).trim();
+    const rawRole =
+      asPlainString(threadSpawn.agent_role) ||
+      asPlainString(threadSpawn.agent_nickname) ||
+      asPlainString(subagent.role) ||
+      asPlainString(subagent.other) ||
+      "subagent";
 
-    const parentToolUseId = (
-      asString(threadSpawn.tool_call_id) ||
-      asString(payload.parent_tool_call_id)
-    ).trim();
+    const parentToolUseId =
+      asPlainString(threadSpawn.tool_call_id) ||
+      asPlainString(payload.parent_tool_call_id);
 
     return {
       parentSessionId,
-      subagentRole: rawRole || "subagent",
+      subagentRole: rawRole,
       ...(parentToolUseId ? { parentToolUseId } : {}),
     };
   }
@@ -109,14 +150,16 @@ function inferCodexSubagentLink(sessionId: string, events: NormalizedEvent[]): S
 function inferOpencodeSubagentLink(sessionId: string, events: NormalizedEvent[]): SubagentLinkMeta {
   for (let i = 0; i < Math.min(events.length, 6); i += 1) {
     const raw = asRecord(events[i]?.raw);
+    const payload = asRecord(raw.payload);
     const session = asRecord(raw.session);
-    const parentSessionId = (
-      asString(raw.parentID) ||
-      asString(raw.parent_id) ||
-      asString(raw.parentSessionId) ||
-      asString(session.parentID) ||
-      asString(session.parent_id)
-    ).trim();
+    const parentSessionId =
+      asPlainString(payload.parent_id) ||
+      asPlainString(payload.parentID) ||
+      asPlainString(raw.parentID) ||
+      asPlainString(raw.parent_id) ||
+      asPlainString(raw.parentSessionId) ||
+      asPlainString(session.parentID) ||
+      asPlainString(session.parent_id);
     if (parentSessionId && parentSessionId !== sessionId) {
       return {
         parentSessionId,
@@ -141,14 +184,17 @@ function inferCursorSubagentLink(filePath: string, sessionId: string): SubagentL
 function inferSakanaSubagentLink(sessionId: string, events: NormalizedEvent[]): SubagentLinkMeta {
   for (let i = 0; i < Math.min(events.length, 6); i += 1) {
     const raw = asRecord(events[i]?.raw);
-    const parentSessionId = (
-      asString(raw.parent_session_id) ||
-      asString(raw.parentSessionId) ||
-      asString(raw._sakanaParentSessionId)
-    ).trim();
+    const parentSessionId =
+      asPlainString(raw.parent_session_id) ||
+      asPlainString(raw.parentSessionId) ||
+      asPlainString(raw._sakanaParentSessionId);
     if (parentSessionId && parentSessionId !== sessionId) {
-      const role = asString(raw.subagent_role || raw.agent_name || raw.role_name).trim() || "subagent";
-      const parentToolUseId = asString(raw.parent_tool_call_id || raw.parentToolUseId).trim();
+      const role =
+        asPlainString(raw.subagent_role) ||
+        asPlainString(raw.agent_name) ||
+        asPlainString(raw.role_name) ||
+        "subagent";
+      const parentToolUseId = asPlainString(raw.parent_tool_call_id) || asPlainString(raw.parentToolUseId);
       return {
         parentSessionId,
         subagentRole: role,
@@ -223,7 +269,6 @@ export function resolveParentTraceLinks(summaries: TraceSummary[]): Map<string, 
     const parentSessionId = summary.parentSessionId?.trim();
     if (!parentSessionId) continue;
 
-    // Direct trace ID match if parentSessionId already holds a trace id
     const directParent = byId.get(parentSessionId);
     if (directParent && directParent.id !== summary.id && directParent.agent === summary.agent) {
       rawParentById.set(summary.id, directParent.id);
@@ -235,7 +280,6 @@ export function resolveParentTraceLinks(summaries: TraceSummary[]): Map<string, 
     );
     if (candidates.length === 0) continue;
 
-    // For Claude/Cursor where subagents share sessionId with master, never pick another subagent of the same parent.
     const eligible = candidates.filter((candidate) => {
       const normalized = candidate.path.replace(/\\/g, "/");
       if (normalized.includes("/subagents/") && candidate.parentSessionId === parentSessionId) {
@@ -251,7 +295,6 @@ export function resolveParentTraceLinks(summaries: TraceSummary[]): Map<string, 
     rawParentById.set(summary.id, best.id);
   }
 
-  // Break any accidental cycles so tree consumers are guaranteed a DAG/forest.
   const resolved = new Map<string, string>();
   for (const [childId, parentId] of rawParentById.entries()) {
     const visited = new Set<string>([childId]);

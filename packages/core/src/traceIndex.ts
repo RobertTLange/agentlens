@@ -805,6 +805,7 @@ function summarize(
     events,
     ...(file.sakanaHome ? { sakanaHomes: [file.sakanaHome] } : {}),
     ...(subagentLink.subagentDescription ? { subagentDescription: subagentLink.subagentDescription } : {}),
+    ...(agent === "antigravity" ? { antigravityMeta: agMeta } : {}),
   });
   const redactedCwd = sessionNaming.cwd ? redactText(sessionNaming.cwd, config.redaction) : "";
   const redactedProjectName = sessionNaming.projectName
@@ -1294,7 +1295,9 @@ export class TraceIndex extends EventEmitter {
   private finishMutationBatch(refreshNowMs: number, stats: RefreshStats): void {
     this.applyRetention(refreshNowMs);
     this.refreshActivityStatus(refreshNowMs, stats);
-    this.reconcileParentTraceLinks({ mode: "emit" });
+    if (stats.hadFileMutations) {
+      this.reconcileParentTraceLinks({ mode: "emit" });
+    }
     this.perf.trackedFiles = this.entries.size;
     this.perf.dirtyPathQueue = this.dirtyPaths.size;
     const retentionStats = this.buildRetentionStats();
@@ -2503,8 +2506,8 @@ export class TraceIndex extends EventEmitter {
     const descendants: TraceSummary[] = [];
     const seen = new Set<string>([parentTraceId]);
     const queue = [...(childrenByParent.get(parentTraceId) ?? [])];
-    while (queue.length > 0) {
-      const current = queue.shift()!;
+    for (let cursor = 0; cursor < queue.length; cursor += 1) {
+      const current = queue[cursor]!;
       if (seen.has(current.id)) continue;
       seen.add(current.id);
       descendants.push(current);
@@ -2561,6 +2564,7 @@ export class TraceIndex extends EventEmitter {
 
     const parsed = this.parserRegistry.parseFileSync(entry.file, entry.summary.parser);
     const redactedEvents = redactEvents(parsed.events, this.config.redaction);
+    const sessionMetrics = deriveSessionMetrics(parsed.events, parsed.agent, this.config);
     const refreshedSummary = summarize(
       entry.file,
       parsed.agent,
@@ -2570,14 +2574,16 @@ export class TraceIndex extends EventEmitter {
       parsed.parseError,
       this.config,
       nowMs(),
+      sessionMetrics,
     );
     entry.cachedFullEvents = redactedEvents;
     entry.cachedRawEvents = parsed.events;
     entry.activityArtifacts = buildSessionActivityArtifacts(redactedEvents);
-    entry.usageArtifacts = buildSessionUsageArtifacts(parsed.events, parsed.agent, this.config);
+    entry.usageArtifacts = buildSessionUsageArtifactsFromPoints(parsed.events.length, sessionMetrics.usagePoints);
     entry.pinnedMaterializedAtMs = nowMs();
     entry.summary = {
       ...refreshedSummary,
+      ...(entry.summary.parentTraceId ? { parentTraceId: entry.summary.parentTraceId } : {}),
       residentTier: entry.summary.residentTier,
       isMaterialized: true,
     };

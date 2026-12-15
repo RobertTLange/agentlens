@@ -371,6 +371,7 @@ export class OpencodeParser implements TraceParser {
     const sessionVersion = asString(session.version).trim();
     const sessionSlug = asString(session.slug).trim();
     const sessionProjectId = asString(session.projectID).trim();
+    const sessionParentId = asString(session.parentID || session.parent_id).trim();
 
     const pushEvent = (seed: Omit<Parameters<typeof makeEvent>[0], "traceId" | "index" | "offset">): void => {
       events.push(
@@ -407,6 +408,7 @@ export class OpencodeParser implements TraceParser {
         type: "session_meta",
         payload: {
           id: sessionId,
+          ...(sessionParentId ? { parent_id: sessionParentId } : {}),
           cwd: sessionCwd,
           title: sessionTitle,
           version: sessionVersion,
