@@ -7,9 +7,10 @@ export interface TraceRowReorderAnimation {
   removeTraceRow: (traceId: string) => void;
 }
 
-export function useTraceRowReorderAnimation(traceIds: string[]): TraceRowReorderAnimation {
+export function useTraceRowReorderAnimation(traceIds: string[], resetKey?: string): TraceRowReorderAnimation {
   const { bindItemRef, removeItem } = useListReorderAnimation<HTMLDivElement>(traceIds, {
     reorderTransition: SESSION_REORDER_TRANSITION,
+    ...(resetKey !== undefined ? { resetKey } : {}),
   });
 
   return {

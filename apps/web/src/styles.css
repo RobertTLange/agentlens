@@ -413,7 +413,9 @@ body {
   backdrop-filter: blur(10px);
   box-shadow: none;
   padding: 7px 10px;
-  min-height: 42px;
+  height: 54px;
+  min-height: 54px;
+  max-height: 54px;
   min-width: 0;
   overflow: hidden;
   display: flex;
@@ -5370,4 +5372,20 @@ body:has(.inspector-drawer[open]) { overflow: hidden; }
 
 .trace-tree-row.active:has(.trace-tree-usage) {
   border-color: color-mix(in srgb, var(--accent) 40%, var(--line-strong));
+}
+
+.timeline-strip-empty {
+  height: 26px;
+  display: flex;
+  align-items: center;
+}
+
+.sessions-workspace .session-composer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line-strong);
+  background: var(--panel-head);
 }

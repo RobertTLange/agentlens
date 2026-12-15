@@ -822,8 +822,9 @@ export function App(): JSX.Element {
     () => Object.fromEntries(traces.map((trace) => [trace.id, trace.tokenTotals])),
     [traces],
   );
-  const { bindTraceRowRef, removeTraceRow } = useTraceRowReorderAnimation(renderedTraceIds);
+  const { bindTraceRowRef, removeTraceRow } = useTraceRowReorderAnimation(renderedTraceIds, selectedId);
   const { bindItemRef: bindTocRowRef } = useListReorderAnimation<HTMLButtonElement>(tocRowIds, { resetKey: selectedId });
+  const composerInputRef = useRef<HTMLInputElement | null>(null);
 
   const growTimelineRenderWindow = useCallback((): void => {
     setTimelineEventRenderLimit((prev) => {
@@ -1582,6 +1583,19 @@ export function App(): JSX.Element {
     const applyTraceDetail = (detail: TracePage): void => {
       const eventIds = new Set(detail.events.map((event) => event.eventId));
       setPage(detail);
+      if (isTraceChanged) {
+        const nextVisibleEventIds = new Set(
+          detail.events
+            .filter((event) => visibleEventKinds.has(event.eventKind))
+            .map((event) => event.eventId),
+        );
+        previousAnimatedTraceIdRef.current = selectedId;
+        previousPageEventIdsRef.current = nextVisibleEventIds;
+        clearEventAppendQueue();
+        setVisibleEventIds(nextVisibleEventIds);
+        setEnteringEventIds(new Set());
+        clearAnimationTimers(enterAnimationTimerByEventIdRef.current);
+      }
       setExpandedEventIds((prev) => {
         if (isTraceChanged) return new Set();
         const next = new Set<string>();
@@ -2282,17 +2296,12 @@ export function App(): JSX.Element {
         isEntering={enteringTraceIds.has(trace.id)}
         isOpening={openingTraceIds.has(trace.id)}
         isStopping={stoppingTraceIds.has(trace.id)}
-        isSendingInput={sendingInputTraceIds.has(trace.id)}
-        inputValue={traceInputByTraceId[trace.id] ?? ""}
         openError={openErrorByTraceId[trace.id] ?? ""}
         stopError={stopErrorByTraceId[trace.id] ?? ""}
-        inputError={inputErrorByTraceId[trace.id] ?? ""}
         pulseSeq={pulseSeq}
         nowMs={clockNowMs}
         onSelect={setSelectedId}
         onOpen={openTraceSession}
-        onInputChange={setTraceInput}
-        onInputSubmit={sendTraceInput}
         onTogglePath={toggleTracePathExpanded}
         onStop={stopTraceSession}
         onFilterProject={handleFilterProject}
@@ -2592,6 +2601,48 @@ export function App(): JSX.Element {
               </div>
             )}
           </div>
+          {selectedTraceSummary && (
+            <div className="session-composer" data-composer-trace-id={selectedTraceSummary.id}>
+              <div className="trace-input-row">
+                <input
+                  ref={composerInputRef}
+                  type="text"
+                  className="trace-input-field mono"
+                  value={traceInputByTraceId[selectedTraceSummary.id] ?? ""}
+                  placeholder={`Continue${selectedTraceSummary.projectName ? ` (${selectedTraceSummary.projectName})` : ""}`}
+                  aria-label="Send input to session"
+                  title="Send input to selected session"
+                  disabled={sendingInputTraceIds.has(selectedTraceSummary.id)}
+                  onChange={(event) => setTraceInput(selectedTraceSummary.id, event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter") return;
+                    event.preventDefault();
+                    void sendTraceInput(selectedTraceSummary.id, event.currentTarget.value);
+                  }}
+                />
+                <button
+                  type="button"
+                  className={`trace-input-send-button mono ${sendingInputTraceIds.has(selectedTraceSummary.id) ? "pending" : ""}`}
+                  onClick={() => {
+                    void sendTraceInput(
+                      selectedTraceSummary.id,
+                      composerInputRef.current?.value ?? traceInputByTraceId[selectedTraceSummary.id] ?? "",
+                    );
+                  }}
+                  aria-label={sendingInputTraceIds.has(selectedTraceSummary.id) ? "Sending session input" : "Send session input"}
+                  title={sendingInputTraceIds.has(selectedTraceSummary.id) ? "Sending session input..." : "Send session input"}
+                  disabled={sendingInputTraceIds.has(selectedTraceSummary.id)}
+                >
+                  {sendingInputTraceIds.has(selectedTraceSummary.id) ? "..." : "send"}
+                </button>
+              </div>
+              {inputErrorByTraceId[selectedTraceSummary.id] && (
+                <div className="trace-input-error mono" role="status">
+                  {inputErrorByTraceId[selectedTraceSummary.id]}
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         <TraceTree key={selectedId} sessionSummary={page?.summary ?? selectedTraceSummary} events={visibleTimelineEvents} measurements={timelineMeasurements} selectedEventId={selectedEventId} onSelectEvent={jumpToEvent} />

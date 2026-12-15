@@ -859,7 +859,8 @@ function getTraceOpenButton(id: string): HTMLButtonElement {
 }
 
 function getTraceInputField(id: string): HTMLInputElement {
-  const field = getTraceRow(id).querySelector(".trace-input-field");
+  const composer = document.querySelector(`.session-composer[data-composer-trace-id="${id}"]`);
+  const field = composer?.querySelector(".trace-input-field") ?? getTraceRow(id).querySelector(".trace-input-field");
   if (!(field instanceof HTMLInputElement)) {
     throw new Error(`missing input field for ${id}`);
   }
@@ -867,7 +868,9 @@ function getTraceInputField(id: string): HTMLInputElement {
 }
 
 function getTraceInputSendButton(id: string): HTMLButtonElement {
-  const button = getTraceRow(id).querySelector(".trace-input-send-button");
+  const composer = document.querySelector(`.session-composer[data-composer-trace-id="${id}"]`);
+  const button =
+    composer?.querySelector(".trace-input-send-button") ?? getTraceRow(id).querySelector(".trace-input-send-button");
   if (!(button instanceof HTMLButtonElement)) {
     throw new Error(`missing input send button for ${id}`);
   }
@@ -3917,7 +3920,7 @@ describe("App sessions list live motion", () => {
     });
 
     await waitFor(() =>
-      expect(getTraceRow("trace-c").querySelector(".trace-input-error")?.textContent).toContain(
+      expect(document.querySelector(".session-composer .trace-input-error")?.textContent).toContain(
         "no active session process found",
       ),
     );
