@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import path from "node:path";
 import { existsSync, readFileSync } from "node:fs";
-import { lstat, open, stat } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import type {
   ActivityHydrationProgress,
   ActivityBinsMode,
@@ -36,16 +36,21 @@ import { loadPricedConfig } from "./pricingCache.js";
 import { deriveSessionMetrics, type SessionUsagePoint } from "./metrics.js";
 import { redactEvents } from "./redaction.js";
 import {
-  isRealDirectory,
+  DEFAULT_MAX_WATCHED_SAKANA_DIRS,
+  SAKANA_FAILURE_COOLDOWN_MS,
+  isSafeSakanaSessionDir,
   isSafeSakanaTranscriptFile,
   isSakanaDbPath,
   isSakanaEventsSidecarPath,
   isSakanaSessionTranscriptPath,
   lookupSakanaSessionMeta,
+  normalizeSakanaStoreHome,
   readSakanaSessionDirs,
   readSakanaSessions,
+  readSakanaSessionsWithStatus,
   resolveSakanaDbPath,
   resolveSakanaHome,
+  statSafeSakanaTranscriptFile,
 } from "./sakanaStore.js";
 import {
   createTraceWatcher,
@@ -493,8 +498,8 @@ function findLatestTerminalDoneEvent(events: NormalizedEvent[]): NormalizedEvent
   for (let idx = events.length - 1; idx >= 0; idx -= 1) {
     const event = events[idx];
     if (!event) continue;
-    if (isPassiveActivityEvent(event)) continue;
     if (isTerminalDoneEvent(event)) return event;
+    if (isPassiveActivityEvent(event)) continue;
     return undefined;
   }
   return undefined;
@@ -861,6 +866,8 @@ export class TraceIndex extends EventEmitter {
   private watcherRestartInFlight: Promise<void> | null = null;
   private watcherRestartPending = false;
   private sakanaSessionStateByPath = new Map<string, { updatedAtMs: number; model: string }>();
+  private sakanaMissingAtUpdatedMsByPath = new Map<string, number>();
+  private sakanaDbRetryTimers = new Map<string, NodeJS.Timeout>();
   private pendingHydrationFiles: DiscoveredTraceFile[] = [];
   private pendingHydrationIds = new Set<string>();
   private pendingHydrationPaths = new Set<string>();
@@ -909,7 +916,7 @@ export class TraceIndex extends EventEmitter {
     this.config = config;
     this.adaptiveIntervalMs = this.computeBaseIntervalMs();
     if (this.started) {
-      void this.restartWatcher();
+      this.restartWatcherInBackground();
       this.scheduleNextRefresh(this.config.scan.batchDebounceMs);
     }
   }
@@ -951,7 +958,11 @@ export class TraceIndex extends EventEmitter {
       throw error;
     }
     if (!this.started) return;
-    this.scheduleNextRefresh(this.computeBaseIntervalMs());
+    if (this.queuedForceFullRefresh || this.refreshPending || this.dirtyPaths.size > 0) {
+      this.scheduleNextRefresh(DIRTY_REFRESH_DELAY_MS);
+    } else {
+      this.scheduleNextRefresh(this.computeBaseIntervalMs());
+    }
   }
 
   stop(): void {
@@ -968,6 +979,11 @@ export class TraceIndex extends EventEmitter {
     this.watchedRootSet.clear();
     this.watcherRestartPending = false;
     this.sakanaSessionStateByPath.clear();
+    this.sakanaMissingAtUpdatedMsByPath.clear();
+    for (const timer of this.sakanaDbRetryTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.sakanaDbRetryTimers.clear();
     this.pendingHydrationFiles = [];
     this.pendingHydrationIds.clear();
     this.pendingHydrationPaths.clear();
@@ -1063,60 +1079,65 @@ export class TraceIndex extends EventEmitter {
   }
 
   private async bootstrapRecentTraces(): Promise<void> {
-    const bootstrapNowMs = nowMs();
-    const files = await discoverTraceFiles(this.config);
-    this.seedSakanaSessionState();
-    this.lastFullRefreshAtMs = bootstrapNowMs;
-    this.forceReparsePaths.clear();
+    this.refreshInFlight = true;
+    try {
+      const bootstrapNowMs = nowMs();
+      const files = await discoverTraceFiles(this.config);
+      this.seedSakanaSessionState();
+      this.lastFullRefreshAtMs = bootstrapNowMs;
+      this.forceReparsePaths.clear();
 
-    const nextPathToId = new Map<string, string>();
-    const discoveredFilesById = new Map<string, DiscoveredTraceFile>();
-    for (const file of files) {
-      nextPathToId.set(file.path, file.id);
-      discoveredFilesById.set(file.id, file);
-    }
-    this.pathToId = nextPathToId;
-    this.discoveredFilesById = discoveredFilesById;
-
-    const bootstrapFiles = files.slice(0, STARTUP_RECENT_TRACE_LIMIT);
-    const pendingFiles = files.slice(bootstrapFiles.length);
-    this.pendingHydrationFiles = pendingFiles;
-    this.pendingHydrationIds = new Set(pendingFiles.map((file) => file.id));
-    this.pendingHydrationPaths = new Set(pendingFiles.map((file) => file.path));
-    this.pendingHydrationCursor = 0;
-    this.startupStatus = {
-      phase: bootstrapFiles.length > 0 ? "bootstrapping" : pendingFiles.length > 0 ? "hydrating" : "ready",
-      inspectorReady: false,
-      fullReady: pendingFiles.length === 0,
-      isPartial: pendingFiles.length > 0,
-      discoveredTraceCount: files.length,
-      hydratedTraceCount: 0,
-      startupError: "",
-    };
-
-    const stats: RefreshStats = {
-      parsedFileCount: 0,
-      dirtyPathCount: 0,
-      usedFullRefresh: false,
-      hadFileMutations: false,
-    };
-    for (const file of bootstrapFiles) {
-      const changed = await this.upsertFile(file, bootstrapNowMs);
-      if (changed) {
-        stats.parsedFileCount += 1;
-        stats.hadFileMutations = true;
+      const nextPathToId = new Map<string, string>();
+      const discoveredFilesById = new Map<string, DiscoveredTraceFile>();
+      for (const file of files) {
+        nextPathToId.set(file.path, file.id);
+        discoveredFilesById.set(file.id, file);
       }
-    }
+      this.pathToId = nextPathToId;
+      this.discoveredFilesById = discoveredFilesById;
 
-    this.startupStatus = {
-      ...this.startupStatus,
-      phase: pendingFiles.length > 0 ? "hydrating" : "ready",
-      inspectorReady: true,
-      fullReady: pendingFiles.length === 0,
-      isPartial: pendingFiles.length > 0,
-      hydratedTraceCount: this.entries.size,
-    };
-    this.finishMutationBatch(bootstrapNowMs, stats);
+      const bootstrapFiles = files.slice(0, STARTUP_RECENT_TRACE_LIMIT);
+      const pendingFiles = files.slice(bootstrapFiles.length);
+      this.pendingHydrationFiles = pendingFiles;
+      this.pendingHydrationIds = new Set(pendingFiles.map((file) => file.id));
+      this.pendingHydrationPaths = new Set(pendingFiles.map((file) => file.path));
+      this.pendingHydrationCursor = 0;
+      this.startupStatus = {
+        phase: bootstrapFiles.length > 0 ? "bootstrapping" : pendingFiles.length > 0 ? "hydrating" : "ready",
+        inspectorReady: false,
+        fullReady: pendingFiles.length === 0,
+        isPartial: pendingFiles.length > 0,
+        discoveredTraceCount: files.length,
+        hydratedTraceCount: 0,
+        startupError: "",
+      };
+
+      const stats: RefreshStats = {
+        parsedFileCount: 0,
+        dirtyPathCount: 0,
+        usedFullRefresh: false,
+        hadFileMutations: false,
+      };
+      for (const file of bootstrapFiles) {
+        const changed = await this.upsertFile(file, bootstrapNowMs);
+        if (changed) {
+          stats.parsedFileCount += 1;
+          stats.hadFileMutations = true;
+        }
+      }
+
+      this.startupStatus = {
+        ...this.startupStatus,
+        phase: pendingFiles.length > 0 ? "hydrating" : "ready",
+        inspectorReady: true,
+        fullReady: pendingFiles.length === 0,
+        isPartial: pendingFiles.length > 0,
+        hydratedTraceCount: this.entries.size,
+      };
+      this.finishMutationBatch(bootstrapNowMs, stats);
+    } finally {
+      this.refreshInFlight = false;
+    }
   }
 
   private finishMutationBatch(refreshNowMs: number, stats: RefreshStats): void {
@@ -1269,6 +1290,46 @@ export class TraceIndex extends EventEmitter {
     }
   }
 
+  private restartWatcherInBackground(): void {
+    void this.restartWatcher().catch(() => {
+      // Watcher errors are non-fatal; periodic full rescan recovers missed events.
+    });
+  }
+
+  private scheduleSakanaDbRetry(sakanaHome: string, delayMs: number): void {
+    if (!this.started) return;
+    if (this.sakanaDbRetryTimers.has(sakanaHome)) return;
+    const timer = setTimeout(() => {
+      this.sakanaDbRetryTimers.delete(sakanaHome);
+      if (!this.started) return;
+      this.handleSakanaDbChange(sakanaHome);
+    }, Math.max(25, delayMs));
+    this.sakanaDbRetryTimers.set(sakanaHome, timer);
+  }
+
+  private ensureWatchRoots(newDirs: string[]): void {
+    if (!this.started || newDirs.length === 0) return;
+    const missing: string[] = [];
+    const seen = new Set<string>();
+    for (const dir of newDirs) {
+      const resolved = path.resolve(dir);
+      if (seen.has(resolved) || this.isPathCoveredByWatchRoots(resolved)) continue;
+      seen.add(resolved);
+      missing.push(resolved);
+    }
+    if (missing.length === 0) return;
+
+    if (this.watcher?.addRoots && this.watchedRootSet.size + missing.length <= DEFAULT_MAX_WATCHED_SAKANA_DIRS + 16) {
+      for (const dir of missing) {
+        this.watchedRootSet.add(dir);
+      }
+      this.perf.watcherRoots = this.watchedRootSet.size;
+      this.watcher.addRoots(missing);
+      return;
+    }
+    this.restartWatcherInBackground();
+  }
+
   private matchConfiguredSakanaHomeForDbPath(filePath: string): string | null {
     const resolved = path.resolve(filePath);
     for (const home of this.collectSakanaHomes()) {
@@ -1284,13 +1345,13 @@ export class TraceIndex extends EventEmitter {
     const homes = new Set<string>();
     for (const entry of this.config.sessionLogDirectories) {
       if (entry.logType === "sakana") {
-        homes.add(resolveSakanaHome(entry.directory));
+        homes.add(normalizeSakanaStoreHome(entry.directory));
       }
     }
     for (const profile of Object.values(this.config.sources)) {
       if (!profile.enabled || profile.agentHint !== "sakana") continue;
       for (const root of profile.roots) {
-        homes.add(resolveSakanaHome(root));
+        homes.add(normalizeSakanaStoreHome(root));
       }
     }
     return Array.from(homes);
@@ -1298,6 +1359,7 @@ export class TraceIndex extends EventEmitter {
 
   private seedSakanaSessionState(): void {
     this.sakanaSessionStateByPath.clear();
+    this.sakanaMissingAtUpdatedMsByPath.clear();
     for (const sakanaHome of this.collectSakanaHomes()) {
       for (const row of readSakanaSessions(sakanaHome)) {
         this.sakanaSessionStateByPath.set(row.transcriptPath, {
@@ -1309,42 +1371,66 @@ export class TraceIndex extends EventEmitter {
   }
 
   private handleSakanaDbChange(sakanaHome: string): void {
-    const rows = readSakanaSessions(sakanaHome, { bypassCache: true });
+    if (!this.started) return;
+    if (this.startupStatus.phase === "bootstrapping") {
+      this.scheduleSakanaDbRetry(sakanaHome, DIRTY_REFRESH_DELAY_MS);
+      return;
+    }
+
+    const read = readSakanaSessionsWithStatus(sakanaHome, { bypassCache: true });
+    if (read.failed) {
+      this.scheduleSakanaDbRetry(sakanaHome, SAKANA_FAILURE_COOLDOWN_MS + 100);
+      return;
+    }
+
     let queuedAny = false;
-    let needsWatcherRestart = false;
+    const newWatchDirs: string[] = [];
     const checkedDirs = new Set<string>();
 
-    for (const row of rows) {
+    for (const row of read.rows) {
       const transcriptPath = row.transcriptPath;
       const sessionDir = path.dirname(transcriptPath);
       const prev = this.sakanaSessionStateByPath.get(transcriptPath);
       const isNew = !this.pathToId.has(transcriptPath);
-      const modelChanged = (prev?.model ?? "") !== row.model;
+      const modelChanged = prev !== undefined && prev.model !== row.model;
       const updatedChanged = prev === undefined || row.updatedAtMs !== prev.updatedAtMs;
+      if (!isNew && !modelChanged && !updatedChanged) continue;
+      if (isNew && !modelChanged && this.sakanaMissingAtUpdatedMsByPath.get(transcriptPath) === row.updatedAtMs) {
+        continue;
+      }
+
+      if (!isSafeSakanaTranscriptFile(transcriptPath)) {
+        this.sakanaMissingAtUpdatedMsByPath.set(transcriptPath, row.updatedAtMs);
+        if (prev === undefined && !checkedDirs.has(sessionDir)) {
+          checkedDirs.add(sessionDir);
+          if (!this.isPathCoveredByWatchRoots(sessionDir) && isSafeSakanaSessionDir(sessionDir)) {
+            newWatchDirs.push(sessionDir);
+          }
+        }
+        continue;
+      }
+
+      this.sakanaMissingAtUpdatedMsByPath.delete(transcriptPath);
       this.sakanaSessionStateByPath.set(transcriptPath, {
         updatedAtMs: row.updatedAtMs,
         model: row.model,
       });
 
-      if (!needsWatcherRestart && !checkedDirs.has(sessionDir)) {
+      if (!checkedDirs.has(sessionDir)) {
         checkedDirs.add(sessionDir);
-        if (!this.isPathCoveredByWatchRoots(sessionDir) && isRealDirectory(sessionDir)) {
-          needsWatcherRestart = true;
+        if (!this.isPathCoveredByWatchRoots(sessionDir) && isSafeSakanaSessionDir(sessionDir)) {
+          newWatchDirs.push(sessionDir);
         }
       }
 
-      if ((isNew || modelChanged || updatedChanged) && isSafeSakanaTranscriptFile(transcriptPath)) {
-        this.dirtyPaths.add(transcriptPath);
-        if (modelChanged) {
-          this.forceReparsePaths.add(transcriptPath);
-        }
-        queuedAny = true;
+      this.dirtyPaths.add(transcriptPath);
+      if (modelChanged) {
+        this.forceReparsePaths.add(transcriptPath);
       }
+      queuedAny = true;
     }
 
-    if (needsWatcherRestart && this.started) {
-      void this.restartWatcher();
-    }
+    this.ensureWatchRoots(newWatchDirs);
     if (queuedAny) {
       this.perf.dirtyPathQueue = this.dirtyPaths.size;
       this.scheduleNextRefresh(DIRTY_REFRESH_DELAY_MS);
@@ -1362,13 +1448,22 @@ export class TraceIndex extends EventEmitter {
   private collectWatchRoots(): string[] {
     const dedup = new Set<string>();
 
+    const sakanaHomesVisited = new Set<string>();
+    const addSakanaRoots = (rawDirectory: string): void => {
+      const resolvedDir = resolveSakanaHome(rawDirectory);
+      const storeHome = normalizeSakanaStoreHome(rawDirectory);
+      dedup.add(resolvedDir);
+      dedup.add(storeHome);
+      if (sakanaHomesVisited.has(storeHome)) return;
+      sakanaHomesVisited.add(storeHome);
+      for (const sessionDir of readSakanaSessionDirs(storeHome)) {
+        dedup.add(sessionDir);
+      }
+    };
+
     for (const entry of this.config.sessionLogDirectories) {
       if (entry.logType === "sakana") {
-        const sakanaHome = resolveSakanaHome(entry.directory);
-        dedup.add(sakanaHome);
-        for (const sessionDir of readSakanaSessionDirs(sakanaHome)) {
-          dedup.add(sessionDir);
-        }
+        addSakanaRoots(entry.directory);
         continue;
       }
       const baseRoot = path.resolve(expandHome(entry.directory));
@@ -1410,11 +1505,7 @@ export class TraceIndex extends EventEmitter {
       if (!profile.enabled) continue;
       for (const root of profile.roots) {
         if (profile.agentHint === "sakana") {
-          const sakanaHome = resolveSakanaHome(root);
-          dedup.add(sakanaHome);
-          for (const sessionDir of readSakanaSessionDirs(sakanaHome)) {
-            dedup.add(sessionDir);
-          }
+          addSakanaRoots(root);
           continue;
         }
         dedup.add(path.resolve(expandHome(root)));
@@ -1586,12 +1677,15 @@ export class TraceIndex extends EventEmitter {
     const nextIds = new Set(files.map((file) => file.id));
     const nextPathToId = new Map<string, string>();
     const discoveredFilesById = new Map<string, DiscoveredTraceFile>();
-    let needsWatcherRestart = false;
+    const newSakanaWatchDirs: string[] = [];
     for (const file of files) {
       nextPathToId.set(file.path, file.id);
       discoveredFilesById.set(file.id, file);
-      if (file.agentHint === "sakana" && !needsWatcherRestart && !this.isPathCoveredByWatchRoots(path.dirname(file.path))) {
-        needsWatcherRestart = true;
+      if (file.agentHint === "sakana") {
+        const sessionDir = path.dirname(file.path);
+        if (!this.isPathCoveredByWatchRoots(sessionDir) && isSafeSakanaSessionDir(sessionDir)) {
+          newSakanaWatchDirs.push(sessionDir);
+        }
       }
     }
     this.pathToId = nextPathToId;
@@ -1614,9 +1708,7 @@ export class TraceIndex extends EventEmitter {
       }
       this.applyRetention(refreshNowMs);
     }
-    if (needsWatcherRestart && this.started) {
-      void this.restartWatcher();
-    }
+    this.ensureWatchRoots(newSakanaWatchDirs);
     this.startupStatus = {
       phase: "ready",
       inspectorReady: true,
@@ -1738,7 +1830,7 @@ export class TraceIndex extends EventEmitter {
         sourceProfile: "session_log",
         agentHint: entry.logType,
         parserHint: entry.logType,
-        ...(entry.logType === "sakana" ? { sakanaHome: resolveSakanaHome(entry.directory) } : {}),
+        ...(entry.logType === "sakana" ? { sakanaHome: normalizeSakanaStoreHome(entry.directory) } : {}),
       };
     }
 
@@ -1768,7 +1860,7 @@ export class TraceIndex extends EventEmitter {
           sourceProfile: sourceName,
           agentHint: hint,
           ...(hint !== "unknown" ? { parserHint: hint } : {}),
-          ...(hint === "sakana" ? { sakanaHome: root } : {}),
+          ...(hint === "sakana" ? { sakanaHome: normalizeSakanaStoreHome(root) } : {}),
         };
       }
     }
@@ -1785,9 +1877,13 @@ export class TraceIndex extends EventEmitter {
     const isTxt = normalizedPath.endsWith(".txt");
     if (!isJsonl && !isJson && !isTxt) return null;
     try {
-      const fileStat = await stat(filePath);
       const existingEntry = existingId ? this.entries.get(existingId) : undefined;
       if (existingEntry && existingEntry.file.path === filePath) {
+        const fileStat =
+          existingEntry.file.agentHint === "sakana"
+            ? await statSafeSakanaTranscriptFile(filePath)
+            : await stat(filePath);
+        if (!fileStat) return null;
         return {
           ...existingEntry.file,
           sizeBytes: fileStat.size,
@@ -1817,11 +1913,11 @@ export class TraceIndex extends EventEmitter {
                 ? isJsonl && !normalizedSlashPath.endsWith(".events.jsonl") && /\/sessions\/[^/]+\.jsonl$/.test(normalizedSlashPath)
               : isJsonl;
       if (!matchesExpectedType) return null;
-      if (inferred.agentHint === "sakana") {
-        if (!isSafeSakanaTranscriptFile(filePath)) return null;
-        const linkStat = await lstat(filePath);
-        if (linkStat.isSymbolicLink() || !linkStat.isFile()) return null;
-      }
+      const fileStat =
+        inferred.agentHint === "sakana"
+          ? await statSafeSakanaTranscriptFile(filePath)
+          : await stat(filePath);
+      if (!fileStat) return null;
       const id = stableId([filePath, String(fileStat.dev), String(fileStat.ino)]);
       return {
         id,

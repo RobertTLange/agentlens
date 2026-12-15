@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import chokidar from "chokidar";
 import { isInternalAgentLensTracePath } from "./discovery.js";
-import { isSakanaDbPath } from "./sakanaStore.js";
+import { isSakanaDbPath, isSakanaEventsSidecarPath } from "./sakanaStore.js";
 
 /**
  * How trace roots are watched.
@@ -25,6 +25,8 @@ export interface TraceWatcherOptions {
 
 export interface TraceWatcher {
   close(): Promise<void>;
+  /** Incrementally attach additional watch roots without tearing down existing watches. */
+  addRoots?(roots: string[]): void;
 }
 
 const TRACE_FILE_EXTENSIONS = [".jsonl", ".json", ".txt"];
@@ -46,6 +48,7 @@ export function defaultTraceWatchStrategy(platform: NodeJS.Platform = process.pl
 
 export function isTraceCandidatePath(filePath: string): boolean {
   if (isInternalAgentLensTracePath(filePath)) return false;
+  if (isSakanaEventsSidecarPath(filePath)) return false;
   if (isSakanaDbPath(filePath)) return true;
   const normalized = filePath.toLowerCase();
   return TRACE_FILE_EXTENSIONS.some((extension) => normalized.endsWith(extension));
@@ -112,15 +115,25 @@ function watchRecursively(options: TraceWatcherOptions): TraceWatcher {
     }
   };
 
-  for (const root of options.roots) attach(root);
+  const trackedRoots = new Set<string>(options.roots.map((root) => path.resolve(root)));
+  for (const root of trackedRoots) attach(root);
   const retryTimer = setInterval(() => {
-    for (const root of options.roots) {
+    for (const root of trackedRoots) {
       if (!watchers.has(root) && attach(root)) options.onRootAttached(root);
     }
   }, MISSING_ROOT_RETRY_MS);
   retryTimer.unref();
 
   return {
+    addRoots: (newRoots: string[]) => {
+      if (closed) return;
+      for (const rawRoot of newRoots) {
+        const root = path.resolve(rawRoot);
+        if (trackedRoots.has(root)) continue;
+        trackedRoots.add(root);
+        attach(root);
+      }
+    },
     close: async () => {
       closed = true;
       clearInterval(retryTimer);
@@ -133,9 +146,11 @@ function watchRecursively(options: TraceWatcherOptions): TraceWatcher {
 }
 
 function watchPerDirectory(options: TraceWatcherOptions): TraceWatcher {
-  const watcher = chokidar.watch(options.roots, {
+  const trackedRoots = new Set<string>(options.roots.map((root) => path.resolve(root)));
+  const watcher = chokidar.watch(Array.from(trackedRoots), {
     ignoreInitial: true,
-    ignored: (watchPath) => isInternalAgentLensTracePath(String(watchPath)),
+    ignored: (watchPath) =>
+      isInternalAgentLensTracePath(String(watchPath)) || isSakanaEventsSidecarPath(String(watchPath)),
     persistent: true,
     followSymlinks: false,
     awaitWriteFinish: {
@@ -152,7 +167,19 @@ function watchPerDirectory(options: TraceWatcherOptions): TraceWatcher {
   watcher.on("error", () => {
     // The periodic full rescan covers what the watcher misses.
   });
-  return { close: () => watcher.close() };
+  return {
+    addRoots: (newRoots: string[]) => {
+      const toAdd: string[] = [];
+      for (const rawRoot of newRoots) {
+        const root = path.resolve(rawRoot);
+        if (trackedRoots.has(root)) continue;
+        trackedRoots.add(root);
+        toAdd.push(root);
+      }
+      if (toAdd.length > 0) watcher.add(toAdd);
+    },
+    close: () => watcher.close(),
+  };
 }
 
 export function createTraceWatcher(options: TraceWatcherOptions): TraceWatcher {
